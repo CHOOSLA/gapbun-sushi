@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -26,6 +28,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class CandidateService {
+
+    private static final Logger log = LoggerFactory.getLogger(CandidateService.class);
 
     private final RestaurantRepository restaurantRepository;
     private final SyncedGridCellRepository syncedGridCellRepository;
@@ -90,22 +94,31 @@ public class CandidateService {
         double minRating = relaxQuality ? 3.6 : 3.8;
         int minRatingCount = relaxQuality ? 10 : 30;
 
+        // 어느 필터에서 몇 곳이 빠졌는지 남긴다 (실데이터가 0장일 때 원인 추적용)
+        int droppedQuality = 0;
+        int droppedDistance = 0;
+        int droppedPhoto = 0;
+        int droppedClosed = 0;
         List<ScoredCandidate> passed = new ArrayList<>();
         for (CachedRestaurantRecord record : records) {
             if (record.rating() < minRating || record.userRatingCount() < minRatingCount) {
+                droppedQuality++;
                 continue;
             }
             int distanceMeters = geoCalculator.distanceMeters(lat, lng, record.lat(), record.lng());
             if (distanceMeters > radiusMeters) {
+                droppedDistance++;
                 continue;
             }
             if (record.photoRefs().isEmpty()) {
+                droppedPhoto++;
                 continue;
             }
             var opening = openingHoursEvaluator.evaluate(
                     record.openingPeriods(), record.lastKnownOpenNow(), now
             );
             if (!opening.isOpenNow()) {
+                droppedClosed++;
                 continue;
             }
 
@@ -141,6 +154,10 @@ public class CandidateService {
                     - (distanceMeters / 60.0);
             passed.add(new ScoredCandidate(dto, score));
         }
+
+        log.debug("candidates grid={} radius={} loaded={} droppedQuality={} droppedDistance={} droppedPhoto={} droppedClosed={} passed={}",
+                syncGridKey, radiusMeters, records.size(),
+                droppedQuality, droppedDistance, droppedPhoto, droppedClosed, passed.size());
 
         passed.sort(Comparator.comparingDouble(ScoredCandidate::score).reversed());
         List<CandidateItemDto> items = passed.stream()
