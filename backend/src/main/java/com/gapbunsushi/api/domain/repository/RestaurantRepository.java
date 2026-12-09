@@ -33,4 +33,6 @@ public interface RestaurantRepository extends JpaRepository<RestaurantEntity, St
             @Param("maxLng") double maxLng,
             @Param("category") String category
     );
+
+    long deleteByPlaceIdStartingWith(String prefix);
 }

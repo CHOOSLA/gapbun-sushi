@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class TokyoSeedDataInitializer implements ApplicationRunner {
 
+    public static final String SEED_PLACE_ID_PREFIX = "ChIJ_seed_";
+
     private final RestaurantRepository restaurantRepository;
     private final RestaurantJsonCodec jsonCodec;
     private final String googlePlacesApiKey;
@@ -37,11 +39,12 @@ public class TokyoSeedDataInitializer implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (restaurantRepository.count() > 0) {
+        if (isLiveApiKeyConfigured()) {
+            // 키 없이 띄웠던 DB 에 남은 시드(24시간 영업 가짜)가 실데이터 사이에 섞이지 않게 걷어낸다
+            restaurantRepository.deleteByPlaceIdStartingWith(SEED_PLACE_ID_PREFIX);
             return;
         }
-        // Only pre-seed mock fixtures when no live Google Places API key is configured
-        if (!isLiveApiKeyConfigured()) {
+        if (restaurantRepository.count() == 0) {
             seedCuratedTokyoFixtures();
         }
     }

@@ -62,21 +62,45 @@ public enum FoodMood {
         List<String> allTypes = types == null ? List.of() : types;
         String primary = primaryType == null ? "" : primaryType;
 
-        if ("ramen_restaurant".equals(primary) || allTypes.contains("ramen_restaurant")
-                || containsAny(name, "らーめん", "ラーメン", "ramen", "つけ麺", "うどん", "そば", "라멘", "우동", "소바")) {
+        // 보조 타입은 넉넉하게 붙어 온다 (스시로에 ramen_restaurant, 골든가이에 ramen_restaurant).
+        // 그래서 대표 타입 -> 이름 -> 보조 타입 순으로 본다.
+        FoodMood byPrimary = fromPlaceType(primary);
+        if (byPrimary != null) {
+            return byPrimary;
+        }
+        FoodMood byName = fromName(name);
+        if (byName != null) {
+            return byName;
+        }
+        for (String type : allTypes) {
+            FoodMood bySecondary = fromPlaceType(type);
+            if (bySecondary != null) {
+                return bySecondary;
+            }
+        }
+        return OTHER;
+    }
+
+    private static FoodMood fromPlaceType(String type) {
+        return switch (type) {
+            case "ramen_restaurant" -> RAMEN;
+            case "sushi_restaurant", "seafood_restaurant" -> SUSHI;
+            case "barbecue_restaurant", "steak_house" -> YAKINIKU;
+            default -> null;
+        };
+    }
+
+    private static FoodMood fromName(String name) {
+        if (containsAny(name, "らーめん", "ラーメン", "ramen", "つけ麺", "うどん", "そば", "라멘", "우동", "소바")) {
             return RAMEN;
         }
-        if ("sushi_restaurant".equals(primary) || "seafood_restaurant".equals(primary)
-                || allTypes.contains("sushi_restaurant")
-                || containsAny(name, "寿司", "すし", "鮨", "海鮮", "sushi", "스시", "초밥")) {
+        if (containsAny(name, "寿司", "すし", "鮨", "海鮮", "sushi", "스시", "초밥")) {
             return SUSHI;
         }
         if (containsAny(name, "とんかつ", "豚カツ", "天ぷら", "串カツ", "tonkatsu", "tempura", "돈카츠", "돈까스", "텐동", "덴푸라")) {
             return TONKATSU;
         }
-        if ("barbecue_restaurant".equals(primary) || "steak_house".equals(primary)
-                || allTypes.contains("barbecue_restaurant") || allTypes.contains("steak_house")
-                || containsAny(name, "焼肉", "ステーキ", "牛たん", "すき焼き", "yakiniku", "야키니쿠", "규카츠")) {
+        if (containsAny(name, "焼肉", "ステーキ", "牛たん", "すき焼き", "yakiniku", "야키니쿠", "규카츠")) {
             return YAKINIKU;
         }
         if (containsAny(name, "居酒屋", "焼き鳥", "焼鳥", "もつ焼", "izakaya", "yakitori", "이자카야", "야키토리")) {
@@ -85,7 +109,7 @@ public enum FoodMood {
         if (containsAny(name, "定食", "丼", "カレー", "牛丼", "洋食", "덮밥", "카레", "정식")) {
             return DONBURI;
         }
-        return OTHER;
+        return null;
     }
 
     private static boolean containsAny(String target, String... tokens) {

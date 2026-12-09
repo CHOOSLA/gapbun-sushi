@@ -6,10 +6,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gapbunsushi.api.domain.model.OpeningPeriod;
 import java.util.Collections;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 @Component
 public class RestaurantJsonCodec {
+
+    private static final Logger log = LoggerFactory.getLogger(RestaurantJsonCodec.class);
 
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<OpeningPeriod>> PERIOD_LIST_TYPE = new TypeReference<>() {};
@@ -35,6 +39,7 @@ public class RestaurantJsonCodec {
         try {
             return objectMapper.readValue(json, STRING_LIST_TYPE);
         } catch (JsonProcessingException e) {
+            log.warn("photo refs JSON 해석 실패: {}", e.getOriginalMessage());
             return Collections.emptyList();
         }
     }
@@ -54,6 +59,7 @@ public class RestaurantJsonCodec {
         try {
             return objectMapper.readValue(json, PERIOD_LIST_TYPE);
         } catch (JsonProcessingException e) {
+            log.warn("opening periods JSON 해석 실패: {}", e.getOriginalMessage());
             return Collections.emptyList();
         }
     }

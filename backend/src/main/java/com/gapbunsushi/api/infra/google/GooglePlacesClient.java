@@ -7,6 +7,7 @@ import com.gapbunsushi.api.domain.service.GeoCalculator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,17 @@ public class GooglePlacesClient {
             "places.photos",
             "places.shortFormattedAddress",
             "places.formattedAddress"
+    );
+
+    // includedTypes 는 보조 타입까지 맞춰 보므로, 식당가를 품은 호텔, 백화점, 관광지가 결과 20칸을 차지한다.
+    // 요청 단계에서 대표 타입으로 한 번 빼고, 응답 단계에서 대표 타입이 식당인지 다시 본다.
+    private static final List<String> EXCLUDED_PRIMARY_TYPES = List.of(
+            "hotel", "lodging", "tourist_attraction", "shopping_mall",
+            "department_store", "movie_theater", "train_station", "store"
+    );
+    private static final Set<String> FOOD_PRIMARY_TYPES = Set.of(
+            "restaurant", "food_court", "diner", "steak_house", "bar", "pub",
+            "bar_and_grill", "wine_bar", "meal_takeaway"
     );
 
     private final RestClient restClient;
@@ -99,13 +111,16 @@ public class GooglePlacesClient {
             throw new UpstreamPlacesException("Google Places API key is not configured", null);
         }
         try {
+            // photoRef 는 "places/{id}/photos/{id}" 경로 그대로 붙여야 한다.
+            // URI 변수로 넣으면 슬래시가 %2F 로 인코딩되어 Google 이 404 를 돌려준다.
+            // (컨트롤러가 허용 경로 정규식으로 이미 검증한 값만 들어온다)
             PhotoMediaResponse res = restClient.get()
                     .uri(uriBuilder -> uriBuilder
-                            .path("/{photoRef}/media")
+                            .path("/" + photoRef + "/media")
                             .queryParam("maxWidthPx", maxWidthPx)
                             .queryParam("skipHttpRedirect", true)
                             .queryParam("key", apiKey)
-                            .build(photoRef))
+                            .build())
                     .retrieve()
                     .body(PhotoMediaResponse.class);
             if (res == null || res.photoUri() == null || res.photoUri().isBlank()) {
@@ -120,6 +135,7 @@ public class GooglePlacesClient {
     private PlacesSearchResponse callSearchNearby(double lat, double lng, int radiusMeters, FoodMood mood) {
         Map<String, Object> body = Map.of(
                 "includedTypes", mood.getIncludedTypes(),
+                "excludedPrimaryTypes", EXCLUDED_PRIMARY_TYPES,
                 "maxResultCount", 20,
                 "languageCode", "ko",
                 "regionCode", "JP",
@@ -168,6 +184,9 @@ public class GooglePlacesClient {
         if (p == null || p.id() == null || p.location() == null) {
             return null;
         }
+        if (!isFoodPlace(p.primaryType(), p.types())) {
+            return null;
+        }
         if (p.photos() == null || p.photos().isEmpty()) {
             return null;
         }
@@ -207,6 +226,14 @@ public class GooglePlacesClient {
                 periods,
                 openNow
         );
+    }
+
+    static boolean isFoodPlace(String primaryType, List<String> types) {
+        if (primaryType == null || primaryType.isBlank()) {
+            // 대표 타입이 비어 오는 곳은 보조 타입에 restaurant 가 있으면 살린다
+            return types != null && types.contains("restaurant");
+        }
+        return primaryType.endsWith("_restaurant") || FOOD_PRIMARY_TYPES.contains(primaryType);
     }
 
     private List<OpeningPeriod> extractPeriods(RawOpeningHours regular, RawOpeningHours current) {
