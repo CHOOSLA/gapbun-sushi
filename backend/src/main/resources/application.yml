@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: gapbun-sushi-api
+  # 저장소 루트의 .env 를 읽는다 (backend 에서 실행하면 ../.env, 루트에서 실행하면 ./.env)
+  config:
+    import:
+      - optional:file:./.env[.properties]
+      - optional:file:../.env[.properties]
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/gapbunsushi}
     username: ${DB_USERNAME:gapbun}

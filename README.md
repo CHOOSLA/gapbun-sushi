@@ -36,7 +36,7 @@ cd backend
 .\gradlew.bat bootRun --args="--spring.profiles.active=local-mem"
 ```
 
-실제 Google Places API (New) 데이터를 연동할 경우 서버 실행 전 `$env:GOOGLE_PLACES_API_KEY="발급받은_키"`를 설정합니다.
+실제 Google Places API (New) 데이터를 연동할 경우 `.env.example`을 저장소 루트의 `.env`로 복사하고 `GOOGLE_PLACES_API_KEY`에 발급받은 키를 넣습니다. 백엔드가 시작할 때 이 파일을 읽으며, 셸 환경변수 `$env:GOOGLE_PLACES_API_KEY`로 넣어도 됩니다. 키가 설정되면 DB에 남아 있던 시드 식당은 시작할 때 삭제됩니다.
 
 ### 2. 프론트엔드 (`http://localhost:5173`)
 
