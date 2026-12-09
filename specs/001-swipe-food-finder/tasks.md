@@ -30,11 +30,11 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 **Purpose**: Monorepo initialization for `backend/` (Spring Boot + PostgreSQL + Caffeine) and `frontend/` (Vite + React + Tailwind v4)
 
-- [ ] T001 Create root `.gitignore`, `.dockerignore`, `.env.example`, and PostgreSQL 16 service configuration in `docker-compose.yml`
-- [ ] T002 [P] Initialize Spring Boot 3.5 (Java 17+, Gradle Kotlin DSL, Wrapper) with Web, Data JPA, Validation, Cache, Caffeine, PostgreSQL, and H2 dependencies in `backend/build.gradle.kts`, `backend/settings.gradle.kts`, and `backend/gradle.properties`
-- [ ] T003 [P] Initialize Vite 6 + React 19 + TypeScript (Strict) + Tailwind CSS v4 + `motion` + `zustand` + `zod` + `lucide-react` + Vitest project with `/api/v1` dev proxy in `frontend/package.json`, `frontend/pnpm-workspace.yaml`, `frontend/tsconfig.json`, and `frontend/vite.config.ts`
-- [ ] T004 [P] Configure PostgreSQL default datasource, `local-mem` in-memory profile, Caffeine TTLs, and `app.places` settings in `backend/src/main/resources/application.yml`
-- [ ] T005 [P] Configure mobile-first `100dvh` touch-locked viewport, Pretendard typography, editorial light theme tokens, and PWA metadata in `frontend/index.html`, `frontend/public/manifest.webmanifest`, and `frontend/src/app/styles.css`
+- [X] T001 Create root `.gitignore`, `.dockerignore`, `.env.example`, and PostgreSQL 16 service configuration in `docker-compose.yml`
+- [X] T002 [P] Initialize Spring Boot 3.5 (Java 17+, Gradle Kotlin DSL, Wrapper) with Web, Data JPA, Validation, Cache, Caffeine, PostgreSQL, and H2 dependencies in `backend/build.gradle.kts`, `backend/settings.gradle.kts`, and `backend/gradle.properties`
+- [X] T003 [P] Initialize Vite 6 + React 19 + TypeScript (Strict) + Tailwind CSS v4 + `motion` + `zustand` + `zod` + `lucide-react` + Vitest project with `/api/v1` dev proxy in `frontend/package.json`, `frontend/pnpm-workspace.yaml`, `frontend/tsconfig.json`, and `frontend/vite.config.ts`
+- [X] T004 [P] Configure PostgreSQL default datasource, `local-mem` in-memory profile, Caffeine TTLs, and `app.places` settings in `backend/src/main/resources/application.yml`
+- [X] T005 [P] Configure mobile-first `100dvh` touch-locked viewport, Pretendard typography, editorial light theme tokens, and PWA metadata in `frontend/index.html`, `frontend/public/manifest.webmanifest`, and `frontend/src/app/styles.css`
 
 ---
 
@@ -44,14 +44,14 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 **CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T006 [P] Define backend domain models `FoodMood` (`data-model.md` Section 4.1 `FoodMood`), `WalkingRadiusStep` (`data-model.md` Section 4.2 `WalkingRadiusStep`), `TokyoPreset` (`data-model.md` Section 4.3 `TokyoPreset`), `OpeningPeriod` (`data-model.md` Section 2 `OpeningPeriod`), and `CachedRestaurantRecord` in `backend/src/main/java/com/gapbunsushi/api/domain/model/`
-- [ ] T007 [P] Implement JPA entities `RestaurantEntity` (citing `data-model.md` `RestaurantEntity.place_id`, `RestaurantEntity.name_ko`, `RestaurantEntity.name_local`, `RestaurantEntity.category`, `RestaurantEntity.lat`, `RestaurantEntity.lng`, `RestaurantEntity.rating`, `RestaurantEntity.user_rating_count`, `RestaurantEntity.price_label`, `RestaurantEntity.short_address`, `RestaurantEntity.photo_refs_json`, `RestaurantEntity.opening_periods_json`, `RestaurantEntity.last_known_open_now`, `RestaurantEntity.last_synced_at`) and `SyncedGridCellEntity` (citing `data-model.md` `SyncedGridCellEntity.grid_key`, `SyncedGridCellEntity.synced_at`, `SyncedGridCellEntity.expires_at`) with `(lat, lng)` and `(category)` indexes in `backend/src/main/java/com/gapbunsushi/api/domain/entity/`
-- [ ] T008 Create `RestaurantRepository` (B-Tree bounding-box query `findWithinBoundingBox`) and `SyncedGridCellRepository` in `backend/src/main/java/com/gapbunsushi/api/domain/repository/`
-- [ ] T009 [P] Configure Caffeine cache beans (`gridCandidatesCache` 5m TTL, `photoUriCache` 24h TTL per `data-model.md` Section 1.3), CORS config, and Google Places `RestClient` bean in `backend/src/main/java/com/gapbunsushi/api/config/AppInfrastructureConfig.java`
-- [ ] T010 [P] Implement `GeoCalculator` (Haversine meters, walking minutes per `data-model.md` `RestaurantCandidate.walkingMinutes`, rectangular bounding box, 3-decimal grid key), `RestaurantJsonCodec`, and `TokyoOpeningHoursEvaluator` (`Asia/Tokyo` circular weekly minute offset, break-time exclusion, 40-min `isClosingSoon` per `data-model.md` Section 2) in `backend/src/main/java/com/gapbunsushi/api/domain/service/`
-- [ ] T011 [P] Write JUnit 5 unit tests for `TokyoOpeningHoursEvaluatorTest` (lunch/dinner break-time exclusion, overnight 18:00-02:00 hours, 40-min closing-soon threshold) and `GeoCalculatorTest` in `backend/src/test/java/com/gapbunsushi/api/domain/service/`
-- [ ] T012 Implement `TokyoSeedDataInitializer` to pre-warm curated Tokyo restaurants across the 6 major hubs into the database when no live API key is set in `backend/src/main/java/com/gapbunsushi/api/infra/seed/TokyoSeedDataInitializer.java`
-- [ ] T013 [P] Define frontend Zod schemas and TypeScript types for `RestaurantCandidate` (citing `data-model.md` `RestaurantCandidate.id`, `RestaurantCandidate.name`, `RestaurantCandidate.localName`, `RestaurantCandidate.category`, `RestaurantCandidate.categoryLabel`, `RestaurantCandidate.location`, `RestaurantCandidate.distanceMeters`, `RestaurantCandidate.walkingMinutes`, `RestaurantCandidate.photos`, `RestaurantCandidate.rating`, `RestaurantCandidate.userRatingCount`, `RestaurantCandidate.priceLabel`, `RestaurantCandidate.isOpenNow`, `RestaurantCandidate.closesAtIso`, `RestaurantCandidate.closesAtLabel`, `RestaurantCandidate.isClosingSoon`, `RestaurantCandidate.googleMapsDirectionsUrl`, `RestaurantCandidate.shortAddress`), `FoodMoodId`, `WalkingRadiusStep`, and `TokyoPreset` without emojis or middle dots in `frontend/src/entities/restaurant/model/schema.ts`
+- [X] T006 [P] Define backend domain models `FoodMood` (`data-model.md` Section 4.1 `FoodMood`), `WalkingRadiusStep` (`data-model.md` Section 4.2 `WalkingRadiusStep`), `TokyoPreset` (`data-model.md` Section 4.3 `TokyoPreset`), `OpeningPeriod` (`data-model.md` Section 2 `OpeningPeriod`), and `CachedRestaurantRecord` in `backend/src/main/java/com/gapbunsushi/api/domain/model/`
+- [X] T007 [P] Implement JPA entities `RestaurantEntity` (citing `data-model.md` `RestaurantEntity.place_id`, `RestaurantEntity.name_ko`, `RestaurantEntity.name_local`, `RestaurantEntity.category`, `RestaurantEntity.lat`, `RestaurantEntity.lng`, `RestaurantEntity.rating`, `RestaurantEntity.user_rating_count`, `RestaurantEntity.price_label`, `RestaurantEntity.short_address`, `RestaurantEntity.photo_refs_json`, `RestaurantEntity.opening_periods_json`, `RestaurantEntity.last_known_open_now`, `RestaurantEntity.last_synced_at`) and `SyncedGridCellEntity` (citing `data-model.md` `SyncedGridCellEntity.grid_key`, `SyncedGridCellEntity.synced_at`, `SyncedGridCellEntity.expires_at`) with `(lat, lng)` and `(category)` indexes in `backend/src/main/java/com/gapbunsushi/api/domain/entity/`
+- [X] T008 Create `RestaurantRepository` (B-Tree bounding-box query `findWithinBoundingBox`) and `SyncedGridCellRepository` in `backend/src/main/java/com/gapbunsushi/api/domain/repository/`
+- [X] T009 [P] Configure Caffeine cache beans (`gridCandidatesCache` 5m TTL, `photoUriCache` 24h TTL per `data-model.md` Section 1.3), CORS config, and Google Places `RestClient` bean in `backend/src/main/java/com/gapbunsushi/api/config/AppInfrastructureConfig.java`
+- [X] T010 [P] Implement `GeoCalculator` (Haversine meters, walking minutes per `data-model.md` `RestaurantCandidate.walkingMinutes`, rectangular bounding box, 3-decimal grid key), `RestaurantJsonCodec`, and `TokyoOpeningHoursEvaluator` (`Asia/Tokyo` circular weekly minute offset, break-time exclusion, 40-min `isClosingSoon` per `data-model.md` Section 2) in `backend/src/main/java/com/gapbunsushi/api/domain/service/`
+- [X] T011 [P] Write JUnit 5 unit tests for `TokyoOpeningHoursEvaluatorTest` (lunch/dinner break-time exclusion, overnight 18:00-02:00 hours, 40-min closing-soon threshold) and `GeoCalculatorTest` in `backend/src/test/java/com/gapbunsushi/api/domain/service/`
+- [X] T012 Implement `TokyoSeedDataInitializer` to pre-warm curated Tokyo restaurants across the 6 major hubs into the database when no live API key is set in `backend/src/main/java/com/gapbunsushi/api/infra/seed/TokyoSeedDataInitializer.java`
+- [X] T013 [P] Define frontend Zod schemas and TypeScript types for `RestaurantCandidate` (citing `data-model.md` `RestaurantCandidate.id`, `RestaurantCandidate.name`, `RestaurantCandidate.localName`, `RestaurantCandidate.category`, `RestaurantCandidate.categoryLabel`, `RestaurantCandidate.location`, `RestaurantCandidate.distanceMeters`, `RestaurantCandidate.walkingMinutes`, `RestaurantCandidate.photos`, `RestaurantCandidate.rating`, `RestaurantCandidate.userRatingCount`, `RestaurantCandidate.priceLabel`, `RestaurantCandidate.isOpenNow`, `RestaurantCandidate.closesAtIso`, `RestaurantCandidate.closesAtLabel`, `RestaurantCandidate.isClosingSoon`, `RestaurantCandidate.googleMapsDirectionsUrl`, `RestaurantCandidate.shortAddress`), `FoodMoodId`, `WalkingRadiusStep`, and `TokyoPreset` without emojis or middle dots in `frontend/src/entities/restaurant/model/schema.ts`
 
 **Checkpoint**: Foundation ready - PostgreSQL/H2 schema, Caffeine snapshot caches, `Asia/Tokyo` opening-hours engine, seed warmer, and frontend Zod contracts are verified
 
@@ -65,19 +65,19 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ### Tests for User Story 1
 
-- [ ] T014 [P] [US1] Write MockMvc contract and filtering test `CandidateControllerTest` verifying `GET /api/v1/candidates` excludes closed/no-photo/out-of-radius places and serves hot cached responses in 20ms or less in `backend/src/test/java/com/gapbunsushi/api/web/controller/CandidateControllerTest.java`
+- [X] T014 [P] [US1] Write MockMvc contract and filtering test `CandidateControllerTest` verifying `GET /api/v1/candidates` excludes closed/no-photo/out-of-radius places and serves hot cached responses in 20ms or less in `backend/src/test/java/com/gapbunsushi/api/web/controller/CandidateControllerTest.java`
 
 ### Implementation for User Story 1
 
-- [ ] T015 [P] [US1] Create REST DTO records `CandidateItemDto`, `CandidateResponse`, and `ErrorResponse` plus `@RestControllerAdvice` validation handler per `contracts/places-api-proxy.md` Section 1 in `backend/src/main/java/com/gapbunsushi/api/web/dto/` and `backend/src/main/java/com/gapbunsushi/api/web/GlobalExceptionHandler.java`
-- [ ] T016 [P] [US1] Implement `GooglePlacesClient` supporting `places:searchNearby` (`mood=all`), `places:searchText` (`openNow: true` + `locationRestriction.rectangle` for specific moods), and `places.photos.getMedia` (`skipHttpRedirect=true`, `maxWidthPx=720`) with minimal `X-Goog-FieldMask` in `backend/src/main/java/com/gapbunsushi/api/infra/google/GooglePlacesClient.java`
-- [ ] T017 [US1] Implement `CandidateService` orchestrating 3-tier Read-Through (`gridCandidatesCache` -> PostgreSQL bounding box + `TokyoOpeningHoursEvaluator` -> `GooglePlacesClient` upsert), enforcing `data-model.md` `RestaurantCandidate.rating`, `RestaurantCandidate.userRatingCount`, `RestaurantCandidate.photos`, `RestaurantCandidate.isOpenNow`, `RestaurantCandidate.distanceMeters`, and `RestaurantCandidate.googleMapsDirectionsUrl` rules in `backend/src/main/java/com/gapbunsushi/api/domain/service/CandidateService.java`
-- [ ] T018 [P] [US1] Implement `CandidateController` (`GET /api/v1/candidates`) and `PhotoProxyController` (`GET /api/v1/photos` with `^places/[A-Za-z0-9_-]+/photos/[A-Za-z0-9_-]+$` validation, `photoUriCache` lookup, and 24h `Cache-Control` `302` redirect) in `backend/src/main/java/com/gapbunsushi/api/web/controller/`
-- [ ] T019 [P] [US1] Implement `fetchCandidates` API client with Zod response parsing and next-2-cards background image preloader in `frontend/src/entities/restaurant/api/candidatesApi.ts` and `frontend/src/shared/lib/preloadImages.ts`
-- [ ] T020 [US1] Implement `useSwipeStore` Zustand state machine (`phase`, `context`, `deck`, `dismissedIds`, `selectedCandidate`, `dataMode` per `data-model.md` Section 5 `SwipeSessionState`) supporting `loadDeck`, `swipeLeft`, `swipeRight`, and `continueSwiping` in `frontend/src/features/swipe-deck/model/useSwipeStore.ts`
-- [ ] T021 [P] [US1] Build editorial minimal `RestaurantCard` UI component (up to 3-photo tap switcher, text-only Korean category badge, tabular walking minutes and meters, price label, 40-min closing-soon badge, zero emojis and zero review text) in `frontend/src/entities/restaurant/ui/RestaurantCard.tsx`
-- [ ] T022 [US1] Build `SwipeDeck` (`motion` pointer drag physics, velocity/offset threshold, restrained typographic `PASS`/`SELECT` stamp feedback, thumb-zone action bar) and native `<dialog>` `MatchOverlay` (confirmed summary, local Japanese name `localName`, walking directions CTA, and return-to-deck button) in `frontend/src/features/swipe-deck/ui/SwipeDeck.tsx` and `frontend/src/features/swipe-deck/ui/MatchOverlay.tsx`
-- [ ] T023 [US1] Assemble initial P1 swipe-to-directions screen flow in `frontend/src/app/App.tsx` and `frontend/src/main.tsx`
+- [X] T015 [P] [US1] Create REST DTO records `CandidateItemDto`, `CandidateResponse`, and `ErrorResponse` plus `@RestControllerAdvice` validation handler per `contracts/places-api-proxy.md` Section 1 in `backend/src/main/java/com/gapbunsushi/api/web/dto/` and `backend/src/main/java/com/gapbunsushi/api/web/GlobalExceptionHandler.java`
+- [X] T016 [P] [US1] Implement `GooglePlacesClient` supporting `places:searchNearby` (`mood=all`), `places:searchText` (`openNow: true` + `locationRestriction.rectangle` for specific moods), and `places.photos.getMedia` (`skipHttpRedirect=true`, `maxWidthPx=720`) with minimal `X-Goog-FieldMask` in `backend/src/main/java/com/gapbunsushi/api/infra/google/GooglePlacesClient.java`
+- [X] T017 [US1] Implement `CandidateService` orchestrating 3-tier Read-Through (`gridCandidatesCache` -> PostgreSQL bounding box + `TokyoOpeningHoursEvaluator` -> `GooglePlacesClient` upsert), enforcing `data-model.md` `RestaurantCandidate.rating`, `RestaurantCandidate.userRatingCount`, `RestaurantCandidate.photos`, `RestaurantCandidate.isOpenNow`, `RestaurantCandidate.distanceMeters`, and `RestaurantCandidate.googleMapsDirectionsUrl` rules in `backend/src/main/java/com/gapbunsushi/api/domain/service/CandidateService.java`
+- [X] T018 [P] [US1] Implement `CandidateController` (`GET /api/v1/candidates`) and `PhotoProxyController` (`GET /api/v1/photos` with `^places/[A-Za-z0-9_-]+/photos/[A-Za-z0-9_-]+$` validation, `photoUriCache` lookup, and 24h `Cache-Control` `302` redirect) in `backend/src/main/java/com/gapbunsushi/api/web/controller/`
+- [X] T019 [P] [US1] Implement `fetchCandidates` API client with Zod response parsing and next-2-cards background image preloader in `frontend/src/entities/restaurant/api/candidatesApi.ts` and `frontend/src/shared/lib/preloadImages.ts`
+- [X] T020 [US1] Implement `useSwipeStore` Zustand state machine (`phase`, `context`, `deck`, `dismissedIds`, `selectedCandidate`, `dataMode` per `data-model.md` Section 5 `SwipeSessionState`) supporting `loadDeck`, `swipeLeft`, `swipeRight`, and `continueSwiping` in `frontend/src/features/swipe-deck/model/useSwipeStore.ts`
+- [X] T021 [P] [US1] Build editorial minimal `RestaurantCard` UI component (up to 3-photo tap switcher, text-only Korean category badge, tabular walking minutes and meters, price label, 40-min closing-soon badge, zero emojis and zero review text) in `frontend/src/entities/restaurant/ui/RestaurantCard.tsx`
+- [X] T022 [US1] Build `SwipeDeck` (`motion` pointer drag physics, velocity/offset threshold, restrained typographic `PASS`/`SELECT` stamp feedback, thumb-zone action bar) and native `<dialog>` `MatchOverlay` (confirmed summary, local Japanese name `localName`, walking directions CTA, and return-to-deck button) in `frontend/src/features/swipe-deck/ui/SwipeDeck.tsx` and `frontend/src/features/swipe-deck/ui/MatchOverlay.tsx`
+- [X] T023 [US1] Assemble initial P1 swipe-to-directions screen flow in `frontend/src/app/App.tsx` and `frontend/src/main.tsx`
 
 **Checkpoint**: User Story 1 (MVP) is complete and independently runnable end-to-end
 
@@ -91,14 +91,14 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ### Tests for User Story 2
 
-- [ ] T024 [P] [US2] Write Vitest unit tests for `useSwipeStore` (`passedStack` LIFO Undo restoration, duplicate prevention via `dismissedIds`, empty-deck replay) in `frontend/tests/swipe-store.test.ts`
+- [X] T024 [P] [US2] Write Vitest unit tests for `useSwipeStore` (`passedStack` LIFO Undo restoration, duplicate prevention via `dismissedIds`, empty-deck replay) in `frontend/tests/swipe-store.test.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T025 [US2] Extend `useSwipeStore` with `passedStack` (`data-model.md` Section 5 `SwipeSessionState.passedStack`), `undoLastPass()`, `setMood()`, `setRadiusStep()`, `reloadWithRelaxedQuality()`, and `replayPassedCards()` in `frontend/src/features/swipe-deck/model/useSwipeStore.ts`
-- [ ] T026 [P] [US2] Build text-only editorial `MoodRadiusBar` component (`전체`, `라멘/면`, `스시/해산물`, `돈카츠/튀김`, `야키니쿠/육류`, `덮밥/정식`, `이자카야`) and `5분 / 10분 / 15분` radius switcher in `frontend/src/features/mood-filter/ui/MoodRadiusBar.tsx`
-- [ ] T027 [P] [US2] Build `EmptyDeckState` component with factual status copy and one-tap radius expansion, mood reset, relaxed quality retry, and last-card Undo in `frontend/src/features/swipe-deck/ui/EmptyDeckState.tsx`
-- [ ] T028 [US2] Wire Undo button into `SwipeDeck` thumb-zone controls and integrate `MoodRadiusBar` and `EmptyDeckState` into `frontend/src/app/App.tsx`
+- [X] T025 [US2] Extend `useSwipeStore` with `passedStack` (`data-model.md` Section 5 `SwipeSessionState.passedStack`), `undoLastPass()`, `setMood()`, `setRadiusStep()`, `reloadWithRelaxedQuality()`, and `replayPassedCards()` in `frontend/src/features/swipe-deck/model/useSwipeStore.ts`
+- [X] T026 [P] [US2] Build text-only editorial `MoodRadiusBar` component (`전체`, `라멘/면`, `스시/해산물`, `돈카츠/튀김`, `야키니쿠/육류`, `덮밥/정식`, `이자카야`) and `5분 / 10분 / 15분` radius switcher in `frontend/src/features/mood-filter/ui/MoodRadiusBar.tsx`
+- [X] T027 [P] [US2] Build `EmptyDeckState` component with factual status copy and one-tap radius expansion, mood reset, relaxed quality retry, and last-card Undo in `frontend/src/features/swipe-deck/ui/EmptyDeckState.tsx`
+- [X] T028 [US2] Wire Undo button into `SwipeDeck` thumb-zone controls and integrate `MoodRadiusBar` and `EmptyDeckState` into `frontend/src/app/App.tsx`
 
 **Checkpoint**: User Stories 1 and 2 work together with 1-tap Undo, mood chips, and empty-deck recovery
 
@@ -112,10 +112,10 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ### Implementation for User Story 3
 
-- [ ] T029 [P] [US3] Implement `PresetController` (`GET /api/v1/presets`) returning the 6 Tokyo travel hubs without middle dots per `contracts/places-api-proxy.md` Section 3 in `backend/src/main/java/com/gapbunsushi/api/web/controller/PresetController.java`
-- [ ] T030 [P] [US3] Implement fast cached geolocation detector (`maximumAge: 120000`, 5,000ms timeout) and Tokyo bounding-box validator (`lat 35.50..35.85`, `lng 139.50..139.95` per `data-model.md` Section 4.3) with unit tests in `frontend/src/features/location-context/model/useTokyoLocation.ts` and `frontend/tests/tokyo-location.test.ts`
-- [ ] T031 [US3] Build native `<dialog>` `PresetPickerSheet` with dry factual status notice, 6 one-tap Tokyo hub buttons, and GPS retry action in `frontend/src/features/location-context/ui/PresetPickerSheet.tsx`
-- [ ] T032 [US3] Connect automatic `preset_required` transition and header station switcher button in `frontend/src/app/App.tsx`
+- [X] T029 [P] [US3] Implement `PresetController` (`GET /api/v1/presets`) returning the 6 Tokyo travel hubs without middle dots per `contracts/places-api-proxy.md` Section 3 in `backend/src/main/java/com/gapbunsushi/api/web/controller/PresetController.java`
+- [X] T030 [P] [US3] Implement fast cached geolocation detector (`maximumAge: 120000`, 5,000ms timeout) and Tokyo bounding-box validator (`lat 35.50..35.85`, `lng 139.50..139.95` per `data-model.md` Section 4.3) with unit tests in `frontend/src/features/location-context/model/useTokyoLocation.ts` and `frontend/tests/tokyo-location.test.ts`
+- [X] T031 [US3] Build native `<dialog>` `PresetPickerSheet` with dry factual status notice, 6 one-tap Tokyo hub buttons, and GPS retry action in `frontend/src/features/location-context/ui/PresetPickerSheet.tsx`
+- [X] T032 [US3] Connect automatic `preset_required` transition and header station switcher button in `frontend/src/app/App.tsx`
 
 **Checkpoint**: All 3 user stories (P1, P2, P3) are complete and independently verifiable both in Tokyo and pre-trip from Korea
 
@@ -125,9 +125,9 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 **Purpose**: Editorial tone audit, security boundary verification, README documentation, and full E2E quickstart benchmark
 
-- [ ] T033 [P] Add restrained roaming network retry state, sample data mode label, and clean project documentation in `frontend/src/app/App.tsx` and `README.md`
-- [ ] T034 [P] Add `PhotoProxyControllerTest` verifying SSRF rejection (`400 Bad Request` on malformed `ref`) and `Cache-Control` headers in `backend/src/test/java/com/gapbunsushi/api/web/controller/PhotoProxyControllerTest.java`
-- [ ] T035 Execute end-to-end validation per `specs/001-swipe-food-finder/quickstart.md` (`gradlew test`, `pnpm typecheck`, `pnpm test`, production bundle secret scan, zero-emoji/zero-middle-dot source audit, and `<= 20ms` cached `/api/v1/candidates` check) in `backend/` and `frontend/`
+- [X] T033 [P] Add restrained roaming network retry state, sample data mode label, and clean project documentation in `frontend/src/app/App.tsx` and `README.md`
+- [X] T034 [P] Add `PhotoProxyControllerTest` verifying SSRF rejection (`400 Bad Request` on malformed `ref`) and `Cache-Control` headers in `backend/src/test/java/com/gapbunsushi/api/web/controller/PhotoProxyControllerTest.java`
+- [X] T035 Execute end-to-end validation per `specs/001-swipe-food-finder/quickstart.md` (`gradlew test`, `pnpm typecheck`, `pnpm test`, production bundle secret scan, zero-emoji/zero-middle-dot source audit, and `<= 20ms` cached `/api/v1/candidates` check) in `backend/` and `frontend/`
 
 ---
 
