@@ -1,0 +1,35 @@
+# Environment & Secrets (NEVER commit API keys)
+.env
+.env.*
+!.env.example
+
+# Agent local credentials / runtime
+.agents/
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+*.tsbuildinfo
+
+# Java / Gradle / Backend
+backend/.gradle/
+backend/build/
+backend/bin/
+backend/out/
+*.class
+*.jar
+!backend/gradle/wrapper/gradle-wrapper.jar
+
+# Logs & OS / IDE
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+*.tmp
+*.swp
