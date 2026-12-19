@@ -15,7 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 
 @DataJpaTest
-class TokyoSeedDataInitializerTest {
+class SeedDataInitializerTest {
 
     private static final Instant SYNCED_AT = Instant.parse("2026-12-19T03:00:00Z");
     private static final Instant VALID_UNTIL = Instant.parse("2026-12-25T15:00:00Z");
@@ -26,13 +26,13 @@ class TokyoSeedDataInitializerTest {
     @Autowired
     private SyncedGridCellRepository syncedGridCellRepository;
 
-    private TokyoSeedDataInitializer liveInitializer;
+    private SeedDataInitializer liveInitializer;
+    private SeedDataInitializer seedModeInitializer;
 
     @BeforeEach
     void setUp() {
-        liveInitializer = new TokyoSeedDataInitializer(
-                restaurantRepository, syncedGridCellRepository, new RestaurantJsonCodec(new ObjectMapper()), "test-key"
-        );
+        liveInitializer = initializerWithKey("test-key");
+        seedModeInitializer = initializerWithKey("");
         syncedGridCellRepository.save(new SyncedGridCellEntity("35690:139701:ramen", SYNCED_AT, VALID_UNTIL));
     }
 
@@ -67,6 +67,31 @@ class TokyoSeedDataInitializerTest {
 
         assertThat(restaurantRepository.count()).isEqualTo(1);
         assertThat(syncedGridCellRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void fillsInHubsMissingFromASeedOnlyDatabase() {
+        saveRestaurant("ChIJ_seed_shinjuku_fuunji", null);
+
+        seedModeInitializer.run(null);
+
+        assertThat(restaurantRepository.findAll()).extracting(RestaurantEntity::getPlaceId)
+                .contains("ChIJ_seed_shinjuku_fuunji", "ChIJ_seed_shibuya_ichiran", "ChIJ_seed_tenjin_shinshin");
+    }
+
+    @Test
+    void doesNotMixSeedsIntoCollectedRestaurants() {
+        saveRestaurant("ChIJ_current", VALID_UNTIL);
+
+        seedModeInitializer.run(null);
+
+        assertThat(restaurantRepository.count()).isEqualTo(1);
+    }
+
+    private SeedDataInitializer initializerWithKey(String apiKey) {
+        return new SeedDataInitializer(
+                restaurantRepository, syncedGridCellRepository, new RestaurantJsonCodec(new ObjectMapper()), apiKey
+        );
     }
 
     private void saveRestaurant(String placeId, Instant hoursValidUntil) {

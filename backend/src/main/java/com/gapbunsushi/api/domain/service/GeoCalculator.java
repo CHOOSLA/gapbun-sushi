@@ -8,7 +8,7 @@ public class GeoCalculator {
 
     private static final double EARTH_RADIUS_METERS = 6_371_000.0;
     private static final double METERS_PER_DEGREE_LAT = 111_320.0;
-    private static final double TOKYO_WALKING_METERS_PER_MIN = 68.0;
+    private static final double WALKING_METERS_PER_MIN = 68.0;
 
     public record BoundingBox(double minLat, double maxLat, double minLng, double maxLng) {
     }
@@ -24,7 +24,7 @@ public class GeoCalculator {
     }
 
     public int walkingMinutes(int distanceMeters) {
-        return Math.max(1, (int) Math.ceil(distanceMeters / TOKYO_WALKING_METERS_PER_MIN));
+        return Math.max(1, (int) Math.ceil(distanceMeters / WALKING_METERS_PER_MIN));
     }
 
     public BoundingBox boundingBox(double centerLat, double centerLng, int radiusMeters) {

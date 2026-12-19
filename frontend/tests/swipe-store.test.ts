@@ -71,4 +71,15 @@ describe('useSwipeStore session state machine', () => {
     expect(useSwipeStore.getState().phase).toBe('swiping');
     expect(useSwipeStore.getState().deck).toHaveLength(3);
   });
+
+  it('lets the hub sheet reopen after it was closed before a hub was chosen', () => {
+    useSwipeStore.getState().requirePreset('outside_service_area');
+
+    useSwipeStore.getState().closePresetSheet();
+    expect(useSwipeStore.getState().isPresetSheetOpen).toBe(false);
+    expect(useSwipeStore.getState().phase).toBe('preset_required');
+
+    useSwipeStore.getState().openPresetSheet();
+    expect(useSwipeStore.getState().isPresetSheetOpen).toBe(true);
+  });
 });

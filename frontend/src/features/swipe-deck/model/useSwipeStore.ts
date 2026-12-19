@@ -1,12 +1,12 @@
 import { fetchCandidates } from '@/entities/restaurant/api/candidatesApi';
 import {
-  TOKYO_PRESETS_FALLBACK,
+  HUB_PRESETS_FALLBACK,
+  type HubPreset,
   type RestaurantCandidate,
   type SelectableMoodId,
-  type TokyoPreset,
   type WalkingRadiusStep,
 } from '@/entities/restaurant/model/schema';
-import type { FallbackReason } from '@/features/location-context/model/useTokyoLocation';
+import type { FallbackReason } from '@/features/location-context/model/currentLocation';
 import { preloadCandidateImages } from '@/shared/lib/preloadImages';
 import { create } from 'zustand';
 
@@ -48,7 +48,7 @@ export interface SwipeSessionStore {
   openPresetSheet: () => void;
   closePresetSheet: () => void;
   applyGpsLocation: (lat: number, lng: number) => Promise<void>;
-  applyPresetLocation: (preset: TokyoPreset) => Promise<void>;
+  applyPresetLocation: (preset: HubPreset) => Promise<void>;
   loadDeck: (opts?: { relaxQuality?: boolean }) => Promise<void>;
   setDeckForTest: (candidates: RestaurantCandidate[]) => void;
   swipeLeft: () => void;
@@ -61,7 +61,7 @@ export interface SwipeSessionStore {
   replayPassedCards: () => void;
 }
 
-const DEFAULT_SHINJUKU = TOKYO_PRESETS_FALLBACK[0];
+const DEFAULT_SHINJUKU = HUB_PRESETS_FALLBACK[0];
 
 let activeAbortController: AbortController | null = null;
 
@@ -107,12 +107,7 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
   },
 
   openPresetSheet: () => set({ isPresetSheetOpen: true }),
-  closePresetSheet: () => {
-    const { phase } = get();
-    if (phase !== 'preset_required') {
-      set({ isPresetSheetOpen: false });
-    }
-  },
+  closePresetSheet: () => set({ isPresetSheetOpen: false }),
 
   applyGpsLocation: async (lat, lng) => {
     set((state) => ({

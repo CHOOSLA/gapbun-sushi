@@ -7,7 +7,7 @@
 
 ### 1.1 `restaurants` Table (`RestaurantEntity`)
 
-외부 Google Places API로부터 수집 및 정규화된 도쿄 식당 마스터 테이블이다. `(lat, lng)` 복합 인덱스를 통해 반경 바운딩 박스 조회를 수 밀리초 내에 처리한다.
+외부 Google Places API로부터 수집 및 정규화된 식당 마스터 테이블이다. `(lat, lng)` 복합 인덱스를 통해 반경 바운딩 박스 조회를 수 밀리초 내에 처리한다.
 
 | Column | PostgreSQL Type | Nullable | Description |
 |--------|-----------------|----------|-------------|
@@ -20,7 +20,7 @@
 | `rating` | `DOUBLE PRECISION` | No | 평점 (`0.0 ~ 5.0`) |
 | `user_rating_count` | `INTEGER` | No | 리뷰 건수 |
 | `price_label` | `VARCHAR(64)` | Yes | 엔화 가격대 요약 (예: `¥1,000~2,000`) |
-| `short_address` | `VARCHAR(300)` | No | 간결한 현지 주소 |
+| `short_address` | `VARCHAR(300)` | No | 간결한 현지 주소. Google이 주소를 주지 않으면 `주소 정보 없음` |
 | `photo_refs_json` | `TEXT` | No | JSON 배열 형태의 사진 참조 목록 (최소 1개, 최대 3개 필수) |
 | `opening_periods_json` | `TEXT` | No | 주간 영업 구간 배열 JSON (`openDay`, `openHour`, `openMinute`, `closeDay`, `closeHour`, `closeMinute`) |
 | `last_known_open_now` | `BOOLEAN` | Yes | 수집 당시 실시간 `openNow` 스냅샷 (`opening_periods_json` 미제공 매장 보조용) |
@@ -37,7 +37,7 @@
 
 ### 1.2 `synced_grid_cells` Table (`SyncedGridCellEntity`)
 
-특정 도쿄 좌표 격자(소수점 3자리 그리드, 약 100~110m 단위)와 장르 조합이 이미 DB에 수집되었는지 추적하여 중복 외부 API 호출을 차단하는 Read-Through 메타 테이블이다.
+특정 좌표 격자(소수점 3자리 그리드, 약 100~110m 단위)와 장르 조합이 이미 DB에 수집되었는지 추적하여 중복 외부 API 호출을 차단하는 Read-Through 메타 테이블이다.
 
 | Column | PostgreSQL Type | Nullable | Description |
 |--------|-----------------|----------|-------------|
@@ -75,7 +75,7 @@
 
 ## 2. Local Opening-Hours Evaluation Rule (`TokyoOpeningHoursEvaluator`)
 
-저장된 `opening_periods_json`의 각 `OpeningPeriod` (`openDay: 0~6 [Sun~Sat]`, `openHour`, `openMinute`, `closeDay`, `closeHour`, `closeMinute`)를 `ZonedDateTime.now(ZoneId.of("Asia/Tokyo"))`와 대조한다.
+저장된 `opening_periods_json`의 각 `OpeningPeriod` (`openDay: 0~6 [Sun~Sat]`, `openHour`, `openMinute`, `closeDay`, `closeHour`, `closeMinute`)를 `ZonedDateTime.now(ZoneId.of("Asia/Tokyo"))`와 대조한다. 일본은 전국이 같은 시간대를 쓰므로 후쿠오카 식당도 같은 기준으로 판별한다.
 
 1. 자정을 넘기는 심야 영업(예: 토요일 18:00부터 일요일 02:00까지)을 주간 분 단위 오프셋(`0 ~ 10,079분`) 원형 구간으로 변환해 판별한다.
 2. 현재 도쿄 시각이 열린 구간 `[openOffset, closeOffset)` 내부에 속하면:
@@ -109,21 +109,21 @@ Spring Boot가 응답하고 Vite 프론트엔드가 Zod로 검증해 렌더링�
 | `categoryLabel` | `string` | Yes | 이모지와 중간점이 없는 한국어 태그 (`라멘/면`, `스시/해산물` 등) |
 | `location` | `{ lat: number; lng: number }` | Yes | 식당 위도 및 경도 |
 | `distanceMeters` | `number` | Yes | 요청 좌표 기준 정밀 Haversine 거리 (`1 <= distanceMeters <= radius`) |
-| `walkingMinutes` | `number` | Yes | `Math.max(1, Math.ceil(distanceMeters / 68))` (도쿄 보행 환산 분) |
+| `walkingMinutes` | `number` | Yes | `Math.max(1, Math.ceil(distanceMeters / 68))` (도심 보행 환산 분) |
 | `photos` | `string[]` | Yes | `/api/v1/photos?ref=...&w=720` 배열 (1~3개 필수, 0개는 서버에서 제외) |
 | `rating` | `number` | Yes | 기본 `>= 3.8` (`relaxQuality=true` 시 `>= 3.6`) |
 | `userRatingCount` | `number` | Yes | 기본 `>= 30` (`relaxQuality=true` 시 `>= 10`) |
 | `priceLabel` | `string \| null` | No | 가격대 요약 |
 | `isOpenNow` | `true` | Yes | 항상 `true` |
 | `closesAtIso` | `string \| null` | No | 현재 영업 구간 종료 시각 (ISO-8601) |
-| `closesAtLabel` | `string \| null` | No | `"22:30 마감"` 등 도쿄 시각 표기 |
+| `closesAtLabel` | `string \| null` | No | `"22:30 마감"` 등 일본 시각 표기 |
 | `isClosingSoon` | `boolean` | Yes | 마감 40분 이하 남았을 때 `true` |
 | `googleMapsDirectionsUrl` | `string` | Yes | `travelmode=walking` + `destination_place_id={id}` 도보 길찾기 URL |
 | `shortAddress` | `string` | Yes | 간결한 현지 주소 |
 
 ---
 
-## 4. FoodMood, WalkingRadius & Tokyo Presets
+## 4. FoodMood, WalkingRadius & Hub Presets
 
 ### 4.1 `FoodMood` (7종, 텍스트 전용)
 
@@ -144,13 +144,33 @@ Spring Boot가 응답하고 Vite 프론트엔드가 Zod로 검증해 렌더링�
 - `walk10`: `800m` (`도보 10분`, 기본값)
 - `walk15`: `1200m` (`도보 15분`)
 
-### 4.3 `TokyoPreset` (6대 도쿄 여행 거점)
-1. `shinjuku` - 신주쿠역 (`가부키초, 니시신주쿠`, `35.6896, 139.7006`)
-2. `shibuya` - 시부야역 (`스크램블, 센타가이`, `35.6580, 139.7016`)
-3. `ginza` - 긴자역 (`긴자, 유라쿠초`, `35.6712, 139.7650`)
-4. `tokyo_station` - 도쿄역 (`마루노우치, 야에스`, `35.6812, 139.7671`)
-5. `asakusa` - 아사쿠사 (`카미나리몬, 센소지`, `35.7111, 139.7964`)
-6. `akihabara` - 아키하바라역 (`전기거리, 칸다`, `35.6984, 139.7731`)
+### 4.3 `HubPreset` (도시별 여행 거점)
+
+| `cityLabel` | `id` | `label` | `subLabel` | `lat, lng` |
+|---|---|---|---|---|
+| 도쿄 | `shinjuku` | 신주쿠역 | 가부키초, 니시신주쿠 | `35.6896, 139.7006` |
+| 도쿄 | `shibuya` | 시부야역 | 스크램블, 센타가이 | `35.6580, 139.7016` |
+| 도쿄 | `ginza` | 긴자역 | 긴자, 유라쿠초 | `35.6712, 139.7650` |
+| 도쿄 | `tokyo_station` | 도쿄역 | 마루노우치, 야에스 | `35.6812, 139.7671` |
+| 도쿄 | `asakusa` | 아사쿠사 | 카미나리몬, 센소지 | `35.7111, 139.7964` |
+| 도쿄 | `akihabara` | 아키하바라역 | 전기거리, 칸다 | `35.6984, 139.7731` |
+| 후쿠오카 | `tenjin` | 텐진역 | 지하상가, 이와타야 | `33.5913, 130.3986` |
+| 후쿠오카 | `daimyo` | 다이묘 | 니시도리, 아카사카 | `33.5881, 130.3938` |
+| 후쿠오카 | `imaizumi` | 이마이즈미 | 케고, 국체도로 | `33.5849, 130.3984` |
+| 후쿠오카 | `yakuin` | 야쿠인역 | 와타나베도리, 시로가네 | `33.5824, 130.4017` |
+| 후쿠오카 | `nakasu` | 나카스 | 포장마차 거리, 카와바타 | `33.5935, 130.4056` |
+| 후쿠오카 | `hakata_station` | 하카타역 | 하카타구치, 치쿠시구치 | `33.5900, 130.4207` |
+
+후쿠오카 거점은 텐진 일대에 네 곳(텐진역, 다이묘, 이마이즈미, 야쿠인역)을 두고 나카스와 하카타역을 더한다. 후쿠오카 거점 좌표는 OpenStreetMap의 역과 동네 위치를 따른다.
+
+### 4.4 GPS 서비스 지역
+
+GPS 좌표가 아래 범위 안이면 그 좌표로 바로 조회하고, 밖이면 거점 선택 화면을 연다. 백엔드는 좌표의 지역을 제한하지 않는다.
+
+| 지역 | 위도 | 경도 | 포함 범위 |
+|---|---|---|---|
+| 도쿄 | `35.50 ~ 35.85` | `139.50 ~ 139.95` | 도쿄 23구 |
+| 후쿠오카 | `33.48 ~ 33.72` | `130.25 ~ 130.56` | 후쿠오카 시내, 후쿠오카 공항, 다자이후 |
 
 ---
 

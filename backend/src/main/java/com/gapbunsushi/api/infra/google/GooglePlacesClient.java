@@ -286,7 +286,7 @@ public class GooglePlacesClient {
         FoodMood classified = FoodMood.classifyFromPlace(requestedMood, p.primaryType(), p.types(), displayText);
         String address = p.shortFormattedAddress() != null && !p.shortFormattedAddress().isBlank()
                 ? p.shortFormattedAddress()
-                : (p.formattedAddress() != null ? p.formattedAddress() : "Tokyo");
+                : (p.formattedAddress() != null ? p.formattedAddress() : "주소 정보 없음");
 
         // 휴업이나 폐업이면 영업 구간 없이 저장해 이전에 수집한 영업시간까지 덮어쓴다
         boolean operating = p.businessStatus() == null || "OPERATIONAL".equals(p.businessStatus());

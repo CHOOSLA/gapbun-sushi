@@ -226,6 +226,11 @@ class GooglePlacesClientTest {
         assertThat(place.openNowSnapshot()).isFalse();
     }
 
+    @Test
+    void doesNotNameACityWhenGoogleReturnsNoAddress() {
+        assertThat(fetchSingle("").shortAddress()).isEqualTo("주소 정보 없음");
+    }
+
     private ResponseActions expectSearch(String operation, String language) {
         return server.expect(requestTo(BASE + "/places:" + operation))
                 .andExpect(method(HttpMethod.POST))

@@ -34,6 +34,8 @@ public interface RestaurantRepository extends JpaRepository<RestaurantEntity, St
             @Param("category") String category
     );
 
+    long countByPlaceIdStartingWith(String prefix);
+
     long deleteByPlaceIdStartingWith(String prefix);
 
     long deleteByHoursValidUntilIsNull();

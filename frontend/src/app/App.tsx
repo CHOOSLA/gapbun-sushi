@@ -1,4 +1,4 @@
-import { detectTokyoGpsPosition } from '@/features/location-context/model/useTokyoLocation';
+import { detectGpsPosition } from '@/features/location-context/model/currentLocation';
 import { PresetPickerSheet } from '@/features/location-context/ui/PresetPickerSheet';
 import { MoodRadiusBar } from '@/features/mood-filter/ui/MoodRadiusBar';
 import { useSwipeStore } from '@/features/swipe-deck/model/useSwipeStore';
@@ -21,7 +21,7 @@ export function App() {
 
   useEffect(() => {
     let mounted = true;
-    void detectTokyoGpsPosition(4500).then((outcome) => {
+    void detectGpsPosition(4500).then((outcome) => {
       if (!mounted) {
         return;
       }
@@ -47,7 +47,7 @@ export function App() {
             </span>
             {dataMode === 'mock' && (
               <span
-                title="실시간 장소 API 연동 전 내장 도쿄 거점 시드로 동작합니다"
+                title="실시간 장소 API 연동 전 내장 거점 시드로 동작합니다"
                 className="rounded border border-zinc-300 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600"
               >
                 시드 데이터
@@ -98,14 +98,14 @@ export function App() {
         {phase === 'preset_required' && (
           <div className="flex h-full w-full flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-white p-6 text-center">
             <p className="text-sm font-semibold text-zinc-800">
-              탐색할 도쿄 기준 거점을 선택해 주세요
+              탐색할 기준 거점을 선택해 주세요
             </p>
             <button
               type="button"
               onClick={openPresetSheet}
               className="mt-4 rounded-xl bg-zinc-900 px-5 py-2.5 text-xs font-semibold text-white"
             >
-              도쿄 거점 선택
+              거점 선택
             </button>
           </div>
         )}

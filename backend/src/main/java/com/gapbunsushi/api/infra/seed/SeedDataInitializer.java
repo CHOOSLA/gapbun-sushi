@@ -15,16 +15,20 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-public class TokyoSeedDataInitializer implements ApplicationRunner {
+public class SeedDataInitializer implements ApplicationRunner {
 
     public static final String SEED_PLACE_ID_PREFIX = "ChIJ_seed_";
+
+    // 후쿠오카 시드의 평점과 리뷰 수는 품질 기준을 통과시키는 자리 채움 값이다. 가격대는 확인하지 않아 비워 둔다
+    private static final double SEED_RATING = 4.0;
+    private static final int SEED_RATING_COUNT = 100;
 
     private final RestaurantRepository restaurantRepository;
     private final SyncedGridCellRepository syncedGridCellRepository;
     private final RestaurantJsonCodec jsonCodec;
     private final String googlePlacesApiKey;
 
-    public TokyoSeedDataInitializer(
+    public SeedDataInitializer(
             RestaurantRepository restaurantRepository,
             SyncedGridCellRepository syncedGridCellRepository,
             RestaurantJsonCodec jsonCodec,
@@ -54,13 +58,14 @@ public class TokyoSeedDataInitializer implements ApplicationRunner {
             }
             return;
         }
-        if (restaurantRepository.count() == 0) {
-            seedCuratedTokyoFixtures();
+        // 시드만 든 DB 면 이후 버전에서 추가된 거점의 시드까지 채운다
+        if (restaurantRepository.count() == restaurantRepository.countByPlaceIdStartingWith(SEED_PLACE_ID_PREFIX)) {
+            seedCuratedFixtures();
         }
     }
 
     @Transactional
-    public void seedCuratedTokyoFixtures() {
+    public void seedCuratedFixtures() {
         Instant now = Instant.now();
         // Open all week 00:00 - 24:00 so pre-trip testing at any hour (even 2 AM KST) yields rich decks,
         // plus specialized late-night / closing-soon entries.
@@ -149,6 +154,84 @@ public class TokyoSeedDataInitializer implements ApplicationRunner {
         seeds.add(seed("ChIJ_seed_akiba_kanda_matsuya", "칸다 마츠야 노포 소바", "神田まつや", "ramen",
                 35.6956, 139.7700, 4.3, 3580, "¥1,000~2,000", "1-13 Kanda Sudacho, Chiyoda",
                 List.of("mock/ramen/3", "mock/donburi/1"), allDayJson, now));
+
+        // 7. Tenjin (33.5913, 130.3986)
+        seeds.add(seed("ChIJ_seed_tenjin_shinshin", "하카타 라멘 신신 텐진본점", "博多らーめん ShinShin 天神本店", "ramen",
+                33.5928, 130.3969, SEED_RATING, SEED_RATING_COUNT, null, "3-2-19 Tenjin, Chuo",
+                List.of("mock/ramen/1", "mock/ramen/2"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_tenjin_hyotan", "효탄 회전초밥 솔라리아 스테이지", "ひょうたんの回転寿司", "sushi",
+                33.5892, 130.3995, SEED_RATING, SEED_RATING_COUNT, null, "2-11-3 Tenjin, Chuo",
+                List.of("mock/sushi/1", "mock/sushi/2"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_tenjin_hamakatsu", "돈카츠 하마카츠 후쿠오카 텐진점", "とんかつ濵かつ 福岡天神店", "tonkatsu",
+                33.5916, 130.3992, SEED_RATING, SEED_RATING_COUNT, null, "1-12-7 Tenjin, Chuo",
+                List.of("mock/tonkatsu/1", "mock/tonkatsu/2"), allDayJson, now));
+
+        // 8. Daimyo (33.5881, 130.3938)
+        seeds.add(seed("ChIJ_seed_daimyo_hirao", "텐푸라 히라오 다이묘점", "天麩羅処ひらお 大名店", "tonkatsu",
+                33.5888, 130.3943, SEED_RATING, SEED_RATING_COUNT, null, "2-6-20 Daimyo, Chuo",
+                List.of("mock/tonkatsu/2", "mock/tonkatsu/1"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_daimyo_ippudo", "하카타 잇푸도 다이묘 본점", "博多 一風堂 大名本店", "ramen",
+                33.5878, 130.3959, SEED_RATING, SEED_RATING_COUNT, null, "1-13-14 Daimyo, Chuo",
+                List.of("mock/ramen/2", "mock/ramen/3"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_daimyo_chikae", "치카에 후쿠오카점 (해산물)", "稚加榮 福岡店", "sushi",
+                33.5877, 130.3921, SEED_RATING, SEED_RATING_COUNT, null, "2-2-17 Daimyo, Chuo",
+                List.of("mock/sushi/2", "mock/sushi/3"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_daimyo_kiwamiya", "야키니쿠 키와미야 다이묘점", "焼肉 極味や 大名店", "yakiniku",
+                33.5869, 130.3948, SEED_RATING, SEED_RATING_COUNT, null, "1-11-4 Daimyo, Chuo",
+                List.of("mock/yakiniku/1", "mock/yakiniku/2"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_daimyo_tashu", "모츠나베 타슈 다이묘 본점", "もつ鍋 田しゅう 福岡大名本店", "other",
+                33.5864, 130.3951, SEED_RATING, SEED_RATING_COUNT, null, "1-3-6 Daimyo, Chuo",
+                List.of("mock/izakaya/1", "mock/izakaya/2"), allDayJson, now));
+
+        // 9. Imaizumi (33.5849, 130.3984)
+        seeds.add(seed("ChIJ_seed_imaizumi_fishman", "하카타 로바타 피시맨 (해산물 이자카야)", "博多炉端 魚男 FISH MAN", "izakaya",
+                33.5844, 130.3996, SEED_RATING, SEED_RATING_COUNT, null, "1-4-23 Imaizumi, Chuo",
+                List.of("mock/izakaya/1", "mock/izakaya/2"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_imaizumi_wappa", "텐진 왓파 정식당", "天神わっぱ定食堂", "donburi",
+                33.5866, 130.4007, SEED_RATING, SEED_RATING_COUNT, null, "1-11-7 Imaizumi, Chuo",
+                List.of("mock/donburi/1", "mock/donburi/2"), allDayJson, now));
+
+        // 10. Yakuin (33.5824, 130.4017)
+        seeds.add(seed("ChIJ_seed_yakuin_suikyo", "토리카와 스이쿄 야쿠인 본점 (닭껍질 꼬치)", "とりかわ粋恭 薬院本店", "izakaya",
+                33.5820, 130.3972, SEED_RATING, SEED_RATING_COUNT, null, "1-11-15 Yakuin, Chuo",
+                List.of("mock/izakaya/2", "mock/izakaya/1"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_yakuin_yamanaka", "스시캇포 야마나카 본점", "鮨割烹 やま中 本店", "sushi",
+                33.5831, 130.4026, SEED_RATING, SEED_RATING_COUNT, null, "2-8-8 Watanabedori, Chuo",
+                List.of("mock/sushi/3", "mock/sushi/1"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_yakuin_inaba", "이나바 우동 와타나베도리점", "因幡うどん 渡辺通店", "ramen",
+                33.5820, 130.4042, SEED_RATING, SEED_RATING_COUNT, null, "2-3-1 Watanabedori, Chuo",
+                List.of("mock/ramen/3", "mock/ramen/1"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_yakuin_umeyama", "우메야마 텟페이 식당 본점 (생선 정식)", "梅山鉄平食堂 本店", "donburi",
+                33.5856, 130.4044, SEED_RATING, SEED_RATING_COUNT, null, "3-6-1 Watanabedori, Chuo",
+                List.of("mock/donburi/2", "mock/donburi/1"), allDayJson, now));
+
+        // 11. Nakasu (33.5935, 130.4056)
+        seeds.add(seed("ChIJ_seed_nakasu_ichiran", "이치란 본사총본점", "一蘭 本社総本店", "ramen",
+                33.5932, 130.4046, SEED_RATING, SEED_RATING_COUNT, null, "5-3-2 Nakasu, Hakata",
+                List.of("mock/ramen/1", "mock/ramen/3"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_nakasu_mentaiju", "원조 하카타 멘타이쥬 (명란 덮밥)", "元祖博多めんたい重", "donburi",
+                33.5912, 130.4041, SEED_RATING, SEED_RATING_COUNT, null, "6-15 Nishinakasu, Chuo",
+                List.of("mock/donburi/1", "mock/donburi/2"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_nakasu_nobuhide", "텐카노 야키토리 노부히데 본점", "天下の焼鳥 信秀本店", "izakaya",
+                33.5963, 130.4064, SEED_RATING, SEED_RATING_COUNT, null, "8-8 Shimokawabatamachi, Hakata",
+                List.of("mock/izakaya/1", "mock/izakaya/2"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_nakasu_kawataro", "카와타로 나카스 본점 (오징어 회)", "河太郎 中洲本店", "sushi",
+                33.5901, 130.4093, SEED_RATING, SEED_RATING_COUNT, null, "1-6-6 Nakasu, Hakata",
+                List.of("mock/sushi/1", "mock/sushi/3"), allDayJson, now));
+
+        // 12. Hakata Station (33.5900, 130.4207)
+        seeds.add(seed("ChIJ_seed_hakata_kisuimaru", "키스이마루 하카타 1번가점 (해산물 덮밥)", "博多の海鮮酒場 喜水丸 博多1番街店", "donburi",
+                33.5905, 130.4200, SEED_RATING, SEED_RATING_COUNT, null, "1-1 Hakataekichuogai, Hakata",
+                List.of("mock/donburi/2", "mock/donburi/1"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_hakata_kiwamiya", "키와미야 하카타점 (함바그)", "極味や 博多店", "yakiniku",
+                33.5918, 130.4199, SEED_RATING, SEED_RATING_COUNT, null, "2-1 Hakataekichuogai, Hakata",
+                List.of("mock/yakiniku/2", "mock/yakiniku/1"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_hakata_daichi", "다이치노 우동 하카타역 치카텐", "大地のうどん 博多駅ちかてん", "ramen",
+                33.5910, 130.4179, SEED_RATING, SEED_RATING_COUNT, null, "2-1-1 Hakataekimae, Hakata",
+                List.of("mock/ramen/3", "mock/ramen/2"), allDayJson, now));
+        seeds.add(seed("ChIJ_seed_hakata_issou", "하카타 잇소우 하카타역 히가시 본점", "博多一双 博多駅東本店", "ramen",
+                33.5864, 130.4251, SEED_RATING, SEED_RATING_COUNT, null, "3-1-6 Hakataekihigashi, Hakata",
+                List.of("mock/ramen/2", "mock/ramen/1"), allDayJson, now));
 
         restaurantRepository.saveAll(seeds);
     }

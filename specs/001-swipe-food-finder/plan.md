@@ -1,4 +1,4 @@
-# Implementation Plan: 갑분스시 - 도쿄 내 위치 기반 즉결 스와이프 식당 선택 (Solo MVP)
+# Implementation Plan: 갑분스시 - 도쿄와 후쿠오카 위치 기반 즉결 스와이프 식당 선택 (Solo MVP)
 
 **Branch**: `001-swipe-food-finder` | **Date**: 2026-12-09 | **Spec**: [spec.md](./spec.md)
 
@@ -6,7 +6,7 @@
 
 ## Summary
 
-도쿄 현지에서 배고픈 여행자가 검색이나 리뷰 비교 없이 현재 위치 기반으로 지금 당장 열려 있는 도보권 식당을 음식 사진, 도보 소요 시간, 한국어 카테고리만 보고 스와이프로 즉결한 뒤 외부 지도 도보 길찾기로 연결하는 모바일 웹 서비스 갑분스시를 구현한다.  
+도쿄와 후쿠오카 현지에서 배고픈 여행자가 검색이나 리뷰 비교 없이 현재 위치 기반으로 지금 당장 열려 있는 도보권 식당을 음식 사진, 도보 소요 시간, 한국어 카테고리만 보고 스와이프로 즉결한 뒤 외부 지도 도보 길찾기로 연결하는 모바일 웹 서비스 갑분스시를 구현한다.  
 해외 로밍 환경에서의 외부 API 왕복 지연과 필터 전환 대기 시간을 줄이기 위해 백엔드를 Spring Boot 3.5 (Java 17+) + PostgreSQL + Caffeine 인메모리 캐시 상시 서버로 구성하고, `Asia/Tokyo` 로컬 영업시간 판별 엔진으로 캐시 히트 시 20ms 이내에 영업 중 후보를 응답한다. 프론트엔드는 Vite + React + TypeScript SPA/PWA (FSD-Lite)로 구성하며, 헌장 VI에 따라 이모지와 중간점, 다크 네온 생성형 스타일을 배제한 라이트 무채색 에디토리얼 UI로 설계한다.
 
 ## Technical Context
@@ -20,8 +20,8 @@
 **Storage**: PostgreSQL 16 (`docker-compose.yml` 제공 - `restaurants`, `restaurant_moods`, `synced_grid_cells` 테이블 및 `(lat, lng)` 복합 B-Tree 바운딩 박스 인덱스) + Caffeine 인메모리 불변 스냅샷 캐시  
 
 **Testing**:
-- **Backend**: JUnit 5 + AssertJ + Spring MockMvc (`TokyoOpeningHoursEvaluatorTest`, `GeoCalculatorTest`, `FoodMoodTest`, `CandidateServiceTest`, `GooglePlacesClientTest`, `TokyoSeedDataInitializerTest`, `TestKeyIsolationTest`, `CandidateControllerTest`, `PhotoProxyControllerTest`). 모든 백엔드 테스트는 `src/test/resources/config/application.yml`로 API 키를 비운 채 실행한다
-- **Frontend**: Vitest (`swipe-store.test.ts`, `tokyo-location.test.ts`)  
+- **Backend**: JUnit 5 + AssertJ + Spring MockMvc (`TokyoOpeningHoursEvaluatorTest`, `GeoCalculatorTest`, `FoodMoodTest`, `CandidateServiceTest`, `GooglePlacesClientTest`, `SeedDataInitializerTest`, `TestKeyIsolationTest`, `CandidateControllerTest`, `PresetControllerTest`, `PhotoProxyControllerTest`). 모든 백엔드 테스트는 `src/test/resources/config/application.yml`로 API 키를 비운 채 실행한다
+- **Frontend**: Vitest (`swipe-store.test.ts`, `current-location.test.ts`)  
 
 **Target Platform**: 모바일 웹 브라우저 우선 (iOS Safari, Android Chrome - `100dvh` 터치 잠금 뷰포트 및 PWA 매니페스트) + Linux/Docker 서버 (Spring Boot 및 PostgreSQL)  
 
@@ -32,7 +32,7 @@
 - OS 캐시 GPS(`maximumAge: 120s`) 결합 시 위치 확정 후 첫 스와이프 카드 노출 1~2초 이내 (SC-001 목표 3초 이내 충족)
 - 카드 드래그 전환 60fps 유지 및 다음 카드 이미지 백그라운드 선로딩  
 
-**Constraints**: 프론트엔드 번들 내 `GOOGLE_PLACES_API_KEY` 노출 0건(헌장 IV), 카드 내 리뷰 본문 및 검색창 노출 0건(헌장 I), 브레이크 타임 및 영업 종료 매장 노출 0건(헌장 II), UI와 문서 및 커밋 전반 이모지와 중간점 0건(헌장 VI), API 키 미설정 환경에서도 도쿄 6대 거점 시드 데이터로 전체 기능 구동 가능  
+**Constraints**: 프론트엔드 번들 내 `GOOGLE_PLACES_API_KEY` 노출 0건(헌장 IV), 카드 내 리뷰 본문 및 검색창 노출 0건(헌장 I), 브레이크 타임 및 영업 종료 매장 노출 0건(헌장 II), UI와 문서 및 커밋 전반 이모지와 중간점 0건(헌장 VI), API 키 미설정 환경에서도 도쿄와 후쿠오카 거점 시드 데이터로 전체 기능 구동 가능  
 
 **Scale/Scope**: 솔로 여행자 즉결 MVP (`frontend/` 단일 스와이프 앱 + `backend/` Read-Through 공간 캐시 API 서버 + 루트 `docker-compose.yml`)
 
@@ -81,12 +81,12 @@ backend/                            # Spring Boot 3.5 (Java 17+, Gradle)
     │   │   ├── config/             # AppInfrastructureConfig (Caffeine, CORS, RestClient)
     │   │   ├── domain/
     │   │   │   ├── entity/         # RestaurantEntity, SyncedGridCellEntity
-    │   │   │   ├── model/          # FoodMood, OpeningPeriod, DatedOpeningPeriod, TokyoPreset, CachedRestaurantRecord
+    │   │   │   ├── model/          # FoodMood, OpeningPeriod, DatedOpeningPeriod, HubPreset, CachedRestaurantRecord
     │   │   │   ├── repository/     # RestaurantRepository, SyncedGridCellRepository
     │   │   │   └── service/        # TokyoOpeningHoursEvaluator, GeoCalculator, CandidateService
     │   │   ├── infra/
     │   │   │   ├── google/         # GooglePlacesClient, UpstreamPlacesException
-    │   │   │   └── seed/           # TokyoSeedDataInitializer
+    │   │   │   └── seed/           # SeedDataInitializer
     │   │   └── web/
     │   │       ├── GlobalExceptionHandler.java
     │   │       ├── controller/     # CandidateController, PhotoProxyController, PresetController
@@ -99,8 +99,8 @@ backend/                            # Spring Boot 3.5 (Java 17+, Gradle)
         │   ├── domain/model/       # FoodMoodTest
         │   ├── domain/service/     # TokyoOpeningHoursEvaluatorTest, GeoCalculatorTest, CandidateServiceTest
         │   ├── infra/google/       # GooglePlacesClientTest
-        │   ├── infra/seed/         # TokyoSeedDataInitializerTest
-        │   └── web/controller/     # CandidateControllerTest, PhotoProxyControllerTest
+        │   ├── infra/seed/         # SeedDataInitializerTest
+        │   └── web/controller/     # CandidateControllerTest, PresetControllerTest, PhotoProxyControllerTest
         └── resources/config/       # application.yml (테스트에서 API 키를 비움)
 
 frontend/                           # Vite + React 19 + TypeScript (FSD-Lite SPA/PWA)
@@ -123,14 +123,14 @@ frontend/                           # Vite + React 19 + TypeScript (FSD-Lite SPA
 │   │       ├── model/              # schema.ts (Zod 계약 및 카테고리 메타)
 │   │       └── ui/                 # RestaurantCard.tsx
 │   ├── features/
-│   │   ├── location-context/       # useTokyoLocation.ts, PresetPickerSheet.tsx
+│   │   ├── location-context/       # currentLocation.ts, PresetPickerSheet.tsx
 │   │   ├── mood-filter/            # MoodRadiusBar.tsx
 │   │   └── swipe-deck/             # useSwipeStore.ts, SwipeDeck.tsx, MatchOverlay.tsx, EmptyDeckState.tsx
 │   └── shared/
 │       └── lib/                    # preloadImages.ts
 └── tests/
     ├── swipe-store.test.ts
-    └── tokyo-location.test.ts
+    └── current-location.test.ts
 ```
 
 **Structure Decision**: Spec Kit의 멀티 티어 웹 애플리케이션 구조(`backend/` + `frontend/` + 루트 `docker-compose.yml`)를 채택했다. 백엔드는 도메인 서비스(`TokyoOpeningHoursEvaluator`, `CandidateService`)와 외부 인프라(`GooglePlacesClient`)를 분리하여 외부 API 장애나 키 미설정 상태에서도 로컬 DB와 캐시만으로 독립 검증이 가능하고, 프론트엔드는 FSD-Lite 계층으로 모바일 터치 인터페이스에 집중한다.

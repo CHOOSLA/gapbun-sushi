@@ -1,7 +1,7 @@
 {
-  "name": "갑분스시 - 도쿄 위치 기반 식당 선택",
+  "name": "갑분스시 - 도쿄, 후쿠오카 위치 기반 식당 선택",
   "short_name": "갑분스시",
-  "description": "리뷰 비교 없이 내 주변 영업 중 도쿄 식당을 사진과 거리만 보고 즉시 선택",
+  "description": "리뷰 비교 없이 도쿄와 후쿠오카에서 내 주변 영업 중 식당을 사진과 거리만 보고 즉시 선택",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FAF9F6",

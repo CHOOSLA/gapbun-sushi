@@ -147,6 +147,21 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ---
 
+## Phase 8: Fukuoka Service Area
+
+**Purpose**: Serve Fukuoka next to Tokyo with hubs concentrated around Tenjin, on the same candidate pipeline
+
+- [X] T045 Update `.specify/memory/constitution.md` wording, `spec.md` (US1, US3, FR-001, FR-010, SC-005, Assumptions), `data-model.md` Sections 4.3 and 4.4, `contracts/places-api-proxy.md` Section 3, `research.md` Section 6, `plan.md`, and `quickstart.md` before implementation
+- [X] T046 Replace `TokyoPreset` with `HubPreset` (adds `cityLabel`) holding the Tokyo and Fukuoka hubs in `backend/src/main/java/com/gapbunsushi/api/domain/model/HubPreset.java`
+- [X] T047 Rename `TokyoSeedDataInitializer` to `SeedDataInitializer`, add Fukuoka seeds, and fill in seeds that are missing from a seed-only database in `backend/src/main/java/com/gapbunsushi/api/infra/seed/SeedDataInitializer.java`
+- [X] T048 Replace the `Tokyo` fallback for missing addresses with `주소 정보 없음` in `backend/src/main/java/com/gapbunsushi/api/infra/google/GooglePlacesClient.java`
+- [X] T049 [P] Replace `useTokyoLocation.ts` with `frontend/src/features/location-context/model/currentLocation.ts`, which accepts GPS positions inside either service area (`data-model.md` Section 4.4)
+- [X] T050 Group hubs by city in `PresetPickerSheet.tsx` and replace Tokyo-only copy in `App.tsx`, `index.html`, and `manifest.webmanifest`
+- [X] T051 Cover T046-T049 with `PresetControllerTest`, `SeedDataInitializerTest`, `GooglePlacesClientTest`, and `frontend/tests/current-location.test.ts`
+- [X] T052 Let the hub sheet reopen after the browser closes it before a hub is chosen (Android back, Escape) in `useSwipeStore.ts` and `PresetPickerSheet.tsx`, covered by `frontend/tests/swipe-store.test.ts`
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -158,3 +173,4 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 - **Phase 5 (US3 - P3 Tokyo Hub Presets)**: `T029` and `T030` can run in parallel right after Phase 2; `T031`-`T032` integrate into `App.tsx`.
 - **Phase 6 (Polish)**: Runs after US1-US3 complete.
 - **Phase 7 (Live Data Corrections)**: Runs after Phase 6; `T036` first, then `T037`-`T043`, with `T044` written alongside each fix.
+- **Phase 8 (Fukuoka Service Area)**: Runs after Phase 7; `T045` first, then `T046`-`T050` and `T052`, with `T051` written alongside.

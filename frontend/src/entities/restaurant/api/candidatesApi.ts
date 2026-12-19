@@ -1,11 +1,11 @@
 import {
   CandidateResponseSchema,
-  TOKYO_PRESETS_FALLBACK,
-  TokyoPresetSchema,
+  HUB_PRESETS_FALLBACK,
+  HubPresetSchema,
   WALKING_RADIUS_META,
   type CandidateResponse,
+  type HubPreset,
   type SelectableMoodId,
-  type TokyoPreset,
   type WalkingRadiusStep,
 } from '@/entities/restaurant/model/schema';
 import { z } from 'zod';
@@ -57,20 +57,20 @@ export async function fetchCandidates(
 }
 
 const PresetsResponseSchema = z.object({
-  presets: z.array(TokyoPresetSchema).min(1),
+  presets: z.array(HubPresetSchema).min(1),
 });
 
-export async function fetchTokyoPresets(): Promise<ReadonlyArray<TokyoPreset>> {
+export async function fetchHubPresets(): Promise<ReadonlyArray<HubPreset>> {
   try {
     const res = await fetch(`${API_BASE}/api/v1/presets`, {
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) {
-      return TOKYO_PRESETS_FALLBACK;
+      return HUB_PRESETS_FALLBACK;
     }
     const parsed = PresetsResponseSchema.parse(await res.json());
     return parsed.presets;
   } catch {
-    return TOKYO_PRESETS_FALLBACK;
+    return HUB_PRESETS_FALLBACK;
   }
 }
