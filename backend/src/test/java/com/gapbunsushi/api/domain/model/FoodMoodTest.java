@@ -74,6 +74,21 @@ class FoodMoodTest {
     }
 
     @Test
+    void acceptsAPlaceUnlessItsPrimaryTypeIsAnotherDish() {
+        assertThat(FoodMood.RAMEN.accepts("ramen_restaurant")).isTrue();
+        assertThat(FoodMood.RAMEN.accepts("sushi_restaurant")).isFalse();
+        assertThat(FoodMood.SUSHI.accepts("ramen_restaurant")).isFalse();
+        assertThat(FoodMood.YAKINIKU.accepts("tonkatsu_restaurant")).isFalse();
+
+        // 여러 음식을 파는 곳은 Google 검색 결과를 믿는다
+        assertThat(FoodMood.RAMEN.accepts("chinese_restaurant")).isTrue();
+        assertThat(FoodMood.TONKATSU.accepts("japanese_izakaya_restaurant")).isTrue();
+        assertThat(FoodMood.HOTPOT.accepts("yakiniku_restaurant")).isTrue();
+        assertThat(FoodMood.DONBURI.accepts("tonkatsu_restaurant")).isTrue();
+        assertThat(FoodMood.RAMEN.accepts(null)).isTrue();
+    }
+
+    @Test
     void everyPlaceTypeBelongsToOneMoodAndFitsOneRequest() {
         List<String> classifyingTypes = Arrays.stream(FoodMood.values())
                 .filter(mood -> mood != FoodMood.ALL)

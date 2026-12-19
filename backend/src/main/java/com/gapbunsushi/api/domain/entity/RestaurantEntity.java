@@ -187,6 +187,10 @@ public class RestaurantEntity {
         moods.add(mood);
     }
 
+    public void removeMood(String mood) {
+        moods.remove(mood);
+    }
+
     public void updateCurrentHours(String datedPeriodsJson, Instant hoursValidUntil) {
         this.datedPeriodsJson = datedPeriodsJson;
         this.hoursValidUntil = hoursValidUntil;

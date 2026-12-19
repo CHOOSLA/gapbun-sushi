@@ -14,7 +14,7 @@
 | `place_id` (PK) | `VARCHAR(128)` | No | Google Place ID (`ChIJ...`) |
 | `name_ko` | `VARCHAR(200)` | No | 한국어 또는 표시용 상호명 |
 | `name_local` | `VARCHAR(200)` | No | 일본어 현지 원본 상호명 (확정 화면 병기용, FR-012). 일본어 이름을 받지 못하면 `name_ko`와 같고, 나중에 받으면 채운다 |
-| `category` | `VARCHAR(32)` | No | 대표 카테고리 (`ramen`, `sushi`, `tonkatsu`, `yakiniku`, `donburi`, `izakaya`, `hotpot`, `western`, `asian`, `cafe`, `other`). 대표 타입, 표시용 이름, 일본어 이름, 검색 카테고리, 보조 타입 순으로 정하며 `all` 덱의 라벨로 쓴다 |
+| `category` | `VARCHAR(32)` | No | 대표 카테고리 (`ramen`, `sushi`, `tonkatsu`, `yakiniku`, `donburi`, `izakaya`, `hotpot`, `western`, `asian`, `cafe`, `other`). 대표 타입, 표시용 이름, 일본어 이름, 검색 카테고리, 보조 타입 순으로 정하며 `all` 덱의 라벨로 쓴다. `all` 검색은 카테고리 검색이 정한 값을 바꾸지 않지만, `cafe`로 저장된 곳이 식당으로 나오면 바꾼다 |
 | `lat` | `DOUBLE PRECISION` | No | 위도 (`idx_restaurants_lat_lng` 복합 인덱스) |
 | `lng` | `DOUBLE PRECISION` | No | 경도 (`idx_restaurants_lat_lng` 복합 인덱스) |
 | `rating` | `DOUBLE PRECISION` | No | 평점 (`0.0 ~ 5.0`) |
@@ -51,7 +51,7 @@
 ### 1.3 In-Memory Caffeine Caches (Spring Boot)
 
 1. **`gridCandidatesCache`**:
-   - Key: `{latE3}:{lngE3}:{mood}:{radius}`
+   - Key: `{latE3}:{lngE3}:{mood}:{radius}@{lat},{lng}`. 같은 격자라도 위치가 다르면 반경 끝의 식당과 남은 구역이 다르므로 요청 좌표까지 넣는다
    - Value: `CandidateSnapshot`(역직렬화가 완료된 불변 `List<CachedRestaurantRecord>`, `depth`, `remaining`)
    - TTL: `5분` (최대 2,000 엔트리) - DB 커넥션 획득과 JSON 재파싱을 모두 생략하는 핫 캐시. 응답 직전 `TokyoOpeningHoursEvaluator`로 요청 시점의 마감 임박 및 브레이크 타임 진입 여부를 재평가한다.
 2. **`photoUriCache`**:
@@ -63,7 +63,7 @@
 
 ### 1.4 `restaurant_moods` Table (`RestaurantEntity.moods`)
 
-식당이 어떤 카테고리 검색에서 나왔는지 기록한다. 한 식당이 돈카츠와 덮밥 검색에 모두 나오면 두 행이 남고 두 카테고리 덱에 모두 표시된다(FR-008).
+식당이 어떤 카테고리 검색에서 나왔는지 기록한다. 한 식당이 돈카츠와 덮밥 검색에 모두 나오면 두 행이 남고 두 카테고리 덱에 모두 표시된다(FR-008). 다만 대표 타입이 `ramen`, `sushi`, `tonkatsu`, `yakiniku` 가운데 하나로 정해지는 식당은 이 가운데 다른 카테고리 검색에 나와도 기록하지 않는다. 라멘도 파는 회전초밥집은 라멘 검색에 나오지만 라멘 덱에는 넣지 않는다.
 
 | Column | PostgreSQL Type | Nullable | Description |
 |--------|-----------------|----------|-------------|
@@ -107,7 +107,7 @@
 
 ### 2.1 날짜별 영업 구간 우선 적용
 
-주간 영업 구간은 임시 휴무와 특별 영업시간을 담지 않는다. 실데이터는 Google `currentOpeningHours`(요청일 0시부터 7일치)를 `dated_periods_json`에 저장해 먼저 적용한다.
+주간 영업 구간은 임시 휴무와 특별 영업시간을 담지 않는다. 실데이터는 Google `currentOpeningHours`(요청일 0시부터 7일치)를 `dated_periods_json`에 저장해 먼저 적용한다. 날짜는 각 시각에 함께 오는 `date`를 쓰고, 없을 때만 요일을 요청일부터 7일 안의 날짜로 바꾼다. 요청하는 사이에 일본이 자정을 넘기면 7일 범위가 다음 날부터 시작해 요일만으로는 마지막 날을 일주일 앞으로 잘못 읽기 때문이다.
 
 1. `hours_valid_until` 이전이고 `dated_periods_json`이 있으면 날짜별 구간만으로 판별한다. 구간이 없는 날은 주간 영업일이라도 휴무다.
 2. 7일 범위 끝에서 잘린 구간은 `closesAt`이 `null`이며, 마감 시각은 주간 영업 구간에서 가져온다. 주간 마감이 오늘 안에 끝나 이 구간과 맞지 않으면 마감 시각 없이 영업 중으로만 표시한다.

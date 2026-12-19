@@ -21,8 +21,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
-import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,7 +37,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class CandidateService {
 
     private static final Logger log = LoggerFactory.getLogger(CandidateService.class);
-    private static final int SYNC_LOCK_COUNT = 64;
 
     private final RestaurantRepository restaurantRepository;
     private final SyncedGridCellRepository syncedGridCellRepository;
@@ -47,7 +49,7 @@ public class CandidateService {
     private final TransactionTemplate transactionTemplate;
     private final long gridTtlDays;
     private final Clock clock;
-    private final Object[] syncLocks = Stream.generate(Object::new).limit(SYNC_LOCK_COUNT).toArray();
+    private final ConcurrentMap<String, CompletableFuture<Void>> runningCollections = new ConcurrentHashMap<>();
     private final Object upsertLock = new Object();
 
     @Autowired
@@ -89,9 +91,11 @@ public class CandidateService {
         Instant now = Instant.now(clock);
 
         String areaKey = searchAreaPlanner.firstSearchKey(lat, lng, radiusMeters, mood);
+        // 같은 격자라도 위치가 다르면 반경 끝의 식당과 남은 구역이 다르다
+        String cacheKey = areaKey + "@" + lat + "," + lng;
 
         // Tier 1: Pure in-memory Caffeine lookup (0 JDBC connections, 0 SQL, 0 JSON parsing)
-        CandidateSnapshot snapshot = gridCandidatesCache.getIfPresent(areaKey);
+        CandidateSnapshot snapshot = gridCandidatesCache.getIfPresent(cacheKey);
         boolean wantsNextTile = snapshot != null && snapshot.remaining() > 0 && snapshot.depth() < depth;
         if (snapshot != null && (wantsNextTile || !allUsableAt(snapshot.records(), now))) {
             // 다음 구역을 요청했거나, 캐시에 실린 뒤 영업 정보 기한이 지났으므로 다시 읽는다
@@ -104,7 +108,7 @@ public class CandidateService {
             snapshot = loaded.snapshot();
             cacheHit = loaded.dbHitWithoutUpstream();
             if (loaded.cacheable()) {
-                gridCandidatesCache.put(areaKey, snapshot);
+                gridCandidatesCache.put(cacheKey, snapshot);
             }
         }
         List<CachedRestaurantRecord> records = snapshot.records();
@@ -216,18 +220,13 @@ public class CandidateService {
         UpstreamPlacesException firstSearchFailure = null;
 
         if (!progress.firstSearchDone()) {
-            // 같은 격자의 첫 조회가 겹치면 하나만 Google 을 호출하고 나머지는 저장된 결과를 읽는다
-            synchronized (syncLock(areaKey)) {
+            try {
+                SearchAreaPlanner.SearchArea area = searchAreaPlanner.firstSearchArea(lat, lng, radiusMeters);
+                dbHitWithoutUpstream = !collectOnce(areaKey, area, mood, now);
                 progress = currentProgress.get();
-                if (!progress.firstSearchDone()) {
-                    dbHitWithoutUpstream = false;
-                    try {
-                        collect(areaKey, searchAreaPlanner.firstSearchArea(lat, lng, radiusMeters), mood, now);
-                        progress = currentProgress.get();
-                    } catch (UpstreamPlacesException ex) {
-                        firstSearchFailure = ex;
-                    }
-                }
+            } catch (UpstreamPlacesException ex) {
+                dbHitWithoutUpstream = false;
+                firstSearchFailure = ex;
             }
         }
         if (progress.remaining() > 0 && progress.depth() < depth) {
@@ -235,16 +234,11 @@ public class CandidateService {
                 // 방금 실패했으므로 구역까지 잇달아 호출하지 않고 더 불러오지 못했다고 알린다
                 throw firstSearchFailure;
             }
-            // 구역은 위치가 다른 요청끼리도 함께 쓰므로 카테고리마다 하나씩 수집한다
-            synchronized (syncLock("tile:" + mood.getId())) {
-                progress = currentProgress.get();
-                if (progress.remaining() > 0 && progress.depth() < depth) {
-                    dbHitWithoutUpstream = false;
-                    SearchTile tile = progress.nextTile();
-                    collect(tile.key(mood.getId()), searchAreaPlanner.tileArea(tile), mood, now);
-                    progress = currentProgress.get();
-                }
+            SearchTile tile = progress.nextTile();
+            if (collectOnce(tile.key(mood.getId()), searchAreaPlanner.tileArea(tile), mood, now)) {
+                dbHitWithoutUpstream = false;
             }
+            progress = currentProgress.get();
         }
 
         List<CachedRestaurantRecord> records = readRecords(lat, lng, radiusMeters, mood, now);
@@ -258,8 +252,41 @@ public class CandidateService {
         return new CacheLoadResult(snapshot, dbHitWithoutUpstream, firstSearchFailure == null);
     }
 
-    private Object syncLock(String key) {
-        return syncLocks[Math.floorMod(key.hashCode(), SYNC_LOCK_COUNT)];
+    /**
+     * 같은 범위의 수집이 겹치면 한 요청만 Google 을 호출하고, 나머지는 그 결과나 실패를 함께 받는다.
+     * 이 요청이 직접 수집했으면 true 를 돌려준다.
+     */
+    private boolean collectOnce(String collectionKey, SearchAreaPlanner.SearchArea area, FoodMood mood, Instant now) {
+        CompletableFuture<Void> mine = new CompletableFuture<>();
+        CompletableFuture<Void> running = runningCollections.putIfAbsent(collectionKey, mine);
+        if (running != null) {
+            try {
+                running.join();
+                return false;
+            } catch (CompletionException ex) {
+                throw ex.getCause() instanceof RuntimeException cause ? cause : ex;
+            }
+        }
+        try {
+            // 앞선 수집이 막 끝난 뒤일 수 있으므로 기록을 다시 본다
+            boolean needed = !isCollected(collectionKey, now);
+            if (needed) {
+                collect(collectionKey, area, mood, now);
+            }
+            mine.complete(null);
+            return needed;
+        } catch (Throwable ex) {
+            mine.completeExceptionally(ex);
+            throw ex;
+        } finally {
+            runningCollections.remove(collectionKey, mine);
+        }
+    }
+
+    private boolean isCollected(String collectionKey, Instant now) {
+        return syncedGridCellRepository.findById(collectionKey)
+                .filter(record -> record.isValidAt(now))
+                .isPresent();
     }
 
     private List<CachedRestaurantRecord> readRecords(
@@ -360,8 +387,10 @@ public class CandidateService {
                         p.openNowSnapshot(), now
                 ));
             } else {
-                // 전체 검색은 장르 단서가 적으므로 카테고리 검색이 정한 값을 덮어쓰지 않는다
-                boolean keepCategory = mood == FoodMood.ALL && !entity.getMoods().isEmpty();
+                // 전체 검색은 장르 단서가 적으므로 카테고리 검색이 정한 값을 덮어쓰지 않는다.
+                // 카페로 저장된 곳이 전체 검색에 나오면 식당으로 바뀐 것이므로 새 값을 쓴다.
+                boolean keepCategory = mood == FoodMood.ALL && !entity.getMoods().isEmpty()
+                        && !FoodMood.CAFE.getId().equals(entity.getCategory());
                 entity.updateFromUpstream(
                         p.nameKo(),
                         p.nameLocal() != null ? p.nameLocal() : entity.getNameLocal(),
@@ -373,7 +402,11 @@ public class CandidateService {
             }
             entity.updateCurrentHours(jsonCodec.writeDatedPeriods(p.datedPeriods()), validUntil);
             if (mood != FoodMood.ALL) {
-                entity.addMood(mood.getId());
+                if (p.belongsToRequestedMood()) {
+                    entity.addMood(mood.getId());
+                } else {
+                    entity.removeMood(mood.getId());
+                }
             }
         }
     }

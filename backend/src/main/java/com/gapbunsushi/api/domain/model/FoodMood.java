@@ -1,7 +1,9 @@
 package com.gapbunsushi.api.domain.model;
 
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * textQueryJa 가 있으면 그 문구로, 없으면 placeTypes 로 Google 을 검색한다.
@@ -64,6 +66,9 @@ public enum FoodMood {
     )),
     OTHER("other", "일식/기타", null, List.of());
 
+    /** 파는 음식 하나로 갈리는 카테고리. */
+    private static final Set<FoodMood> SINGLE_DISH_MOODS = EnumSet.of(RAMEN, SUSHI, TONKATSU, YAKINIKU);
+
     private final String id;
     private final String labelKo;
     private final String textQueryJa;
@@ -100,6 +105,16 @@ public enum FoodMood {
                 .filter(m -> m != OTHER && m.id.equalsIgnoreCase(raw.trim()))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unsupported mood: " + raw));
+    }
+
+    /**
+     * 이 카테고리 검색에 나온 식당을 이 카테고리 덱에 넣을지 대표 타입으로 정한다.
+     * 라멘도 파는 회전초밥집이 라멘 검색에 나와도 라멘 덱에는 넣지 않는다.
+     */
+    public boolean accepts(String primaryType) {
+        FoodMood byPrimary = fromPlaceType(primaryType == null ? "" : primaryType);
+        return byPrimary == null || byPrimary == this
+                || !SINGLE_DISH_MOODS.contains(this) || !SINGLE_DISH_MOODS.contains(byPrimary);
     }
 
     /** names 는 먼저 믿을 이름부터 적는다. 앞 이름에 단서가 없을 때만 다음 이름을 본다. */

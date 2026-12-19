@@ -97,6 +97,7 @@ public class GooglePlacesClient {
 
     /**
      * nameLocal 이 null 이면 일본어 이름을 받지 못한 식당이다.
+     * belongsToRequestedMood 가 false 면 검색한 카테고리와 다른 음식을 파는 식당이다.
      * datedPeriods 가 null 이면 Google 이 날짜별 영업시간을 제공하지 않은 식당이다.
      */
     public record NormalizedUpstreamPlace(
@@ -104,6 +105,7 @@ public class GooglePlacesClient {
             String nameKo,
             String nameLocal,
             String category,
+            boolean belongsToRequestedMood,
             double lat,
             double lng,
             double rating,
@@ -337,6 +339,7 @@ public class GooglePlacesClient {
                 displayText,
                 localName,
                 classified.getId(),
+                requestedMood.accepts(p.primaryType()),
                 p.location().latitude(),
                 p.location().longitude(),
                 p.rating() != null ? p.rating() : 0.0,
@@ -421,11 +424,23 @@ public class GooglePlacesClient {
     }
 
     private static LocalDateTime toDateTime(RawPoint point, LocalDate today) {
-        int googleToday = today.getDayOfWeek().getValue() % 7;
-        return today.plusDays(Math.floorMod(point.day() - googleToday, 7)).atTime(
+        return dateOf(point, today).atTime(
                 point.hour() != null ? point.hour() : 0,
                 point.minute() != null ? point.minute() : 0
         );
+    }
+
+    /**
+     * 요청하는 사이에 일본이 자정을 넘기면 7일 범위가 today 의 다음 날부터 시작한다.
+     * 요일로만 바꾸면 마지막 날이 일주일 앞으로 가므로 함께 온 날짜를 먼저 쓴다.
+     */
+    private static LocalDate dateOf(RawPoint point, LocalDate today) {
+        RawDate date = point.date();
+        if (date != null && date.year() > 0 && date.month() > 0 && date.day() > 0) {
+            return LocalDate.of(date.year(), date.month(), date.day());
+        }
+        int googleToday = today.getDayOfWeek().getValue() % 7;
+        return today.plusDays(Math.floorMod(point.day() - googleToday, 7));
     }
 
     private String mapPriceLevel(String priceLevel) {
@@ -475,7 +490,10 @@ public class GooglePlacesClient {
     public record RawPeriod(RawPoint open, RawPoint close) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record RawPoint(Integer day, Integer hour, Integer minute, Boolean truncated) {}
+    public record RawPoint(Integer day, Integer hour, Integer minute, Boolean truncated, RawDate date) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record RawDate(int year, int month, int day) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record RawPhoto(String name) {}

@@ -24,13 +24,13 @@
 
 ### Backend Execution Pipeline (Read-Through)
 
-1. `gridKey = round3(lat) + ":" + round3(lng) + ":" + mood + ":" + radius` 계산.
+1. `gridKey = round3(lat) + ":" + round3(lng) + ":" + mood + ":" + radius` 계산. Tier 1의 키는 여기에 요청 좌표를 더한다.
 2. **Tier 1 (Caffeine `gridCandidatesCache`) 히트 시**:
    - DB 조회 및 외부 API 호출 0회.
    - 메모리 스냅샷에 대해 `TokyoOpeningHoursEvaluator`로 요청 시점 실시간 영업 중 여부와 마감 40분 전 배지를 재계산한다.
 3. **Tier 2 (PostgreSQL) 및 Tier 3 (Google Places API v1) 조회**:
    - `GOOGLE_PLACES_API_KEY`가 설정되어 있고 `synced_grid_cells`에 유효 기록이 없을 때만 외부 API를 호출해 DB에 Upsert한다.
-   - 같은 격자와 카테고리의 첫 조회가 동시에 들어오면 한 요청만 외부 API를 호출하고, 나머지는 저장이 끝나기를 기다렸다가 DB에서 읽는다.
+   - 같은 격자의 첫 조회나 같은 구역의 조회가 동시에 들어오면 한 요청만 외부 API를 호출하고, 나머지는 그 결과나 실패를 함께 받는다. 다른 범위의 조회는 서로 기다리지 않는다.
    - `depth`가 수집된 구역 수보다 크고 남은 구역이 있으면 가장 가까운 구역 하나를 수집한다(`data-model.md` Section 1.5). 요청 하나가 수집하는 구역은 최대 하나이고, 같은 `depth`를 다시 보내면 추가로 호출하지 않으므로 응답을 받지 못한 요청을 그대로 재시도할 수 있다.
    - 수집 한 번에 외부 검색을 2회 호출한다(한국어 전체 필드, 일본어 이름).
    - 첫 조회가 실패해도 반경 안에 저장된 식당이 있으면 그 식당으로 응답하고 캐시에는 싣지 않는다.

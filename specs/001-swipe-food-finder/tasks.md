@@ -188,6 +188,19 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ---
 
+## Phase 11: Corrections From the Pre-Merge Review
+
+**Purpose**: Fix edge cases found while reviewing the whole change before the pull request
+
+- [X] T065 Record the rules in `data-model.md` Sections 1.1, 1.3, 1.4, and 2.1 and `contracts/places-api-proxy.md` Section 1 before implementation
+- [X] T066 Use the `date` Google sends with each opening time in `GooglePlacesClient.java`, so that a request crossing midnight in Japan does not shift a period by a week
+- [X] T067 Add the requested position to the `gridCandidatesCache` key in `CandidateService.java`, so that a neighbour in the same grid cell sees the restaurants and tiles at the edge of their own radius
+- [X] T068 Share one collection, including its failure, between simultaneous requests for the same area and stop unrelated areas from waiting on each other in `CandidateService.java`
+- [X] T069 Keep a place whose primary type is ramen, sushi, tonkatsu, or yakiniku out of the other three decks, and let a place that changed from a cafe to a restaurant into the `all` deck, in `FoodMood.java`, `GooglePlacesClient.java`, `RestaurantEntity.java`, and `CandidateService.java`
+- [X] T070 Cover T066-T069 with `GooglePlacesClientTest`, `CandidateServiceTest`, and `FoodMoodTest`
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -202,3 +215,4 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 - **Phase 8 (Fukuoka Service Area)**: Runs after Phase 7; `T045` first, then `T046`-`T050` and `T052`, with `T051` written alongside.
 - **Phase 9 (Every Restaurant Nearby)**: Runs after Phase 8; `T053` first, then `T054`-`T057` in order, `T058` and `T059` once the response contract is in place, with `T060` written alongside.
 - **Phase 10 (Corrections From Real Google Responses)**: Runs after Phase 9; `T061` first, then `T062` and `T063` in parallel, with `T064` written alongside.
+- **Phase 11 (Corrections From the Pre-Merge Review)**: Runs after Phase 10; `T065` first, then `T066`-`T069`, with `T070` written alongside.

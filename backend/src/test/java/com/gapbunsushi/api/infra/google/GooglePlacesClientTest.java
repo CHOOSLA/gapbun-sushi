@@ -2,6 +2,7 @@ package com.gapbunsushi.api.infra.google;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItems;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
@@ -236,6 +237,19 @@ class GooglePlacesClientTest {
     }
 
     @Test
+    void tellsWhichPlacesOfAMenuSearchSellAnotherDish() {
+        String sushi = place("sushi", "").replace("ramen_restaurant", "sushi_restaurant");
+        String anyJapanese = place("any", "").replace("ramen_restaurant", "japanese_restaurant");
+        expectSearch("searchText", "ja").andRespond(json(NO_PLACES));
+        expectSearch("searchText", "ko")
+                .andRespond(json("{\"places\":[" + place("ramen", "") + "," + sushi + "," + anyJapanese + "]}"));
+
+        assertThat(fetch(FoodMood.RAMEN))
+                .extracting(NormalizedUpstreamPlace::category, NormalizedUpstreamPlace::belongsToRequestedMood)
+                .containsExactly(tuple("ramen", true), tuple("sushi", false), tuple("ramen", true));
+    }
+
+    @Test
     void japaneseNameFailureKeepsResultsButKoreanSearchFailureIsReported() {
         expectSearch("searchNearby", "ja").andRespond(withServerError());
         expectSearch("searchNearby", "ko").andRespond(json("{\"places\":[" + place("a", "") + "]}"));
@@ -267,6 +281,23 @@ class GooglePlacesClientTest {
                 period("2026-12-25T18:00", null)
         );
         assertThat(place.openingPeriods()).hasSize(1);
+    }
+
+    @Test
+    void usesTheDatesGoogleSendsWhenMidnightPassesDuringTheRequest() {
+        // 토요일에 보낸 요청에 Google 이 자정을 넘겨 일요일부터 다음 토요일까지의 영업시간을 돌려준 경우다
+        var place = fetchSingle("""
+                "currentOpeningHours":{"openNow":false,"periods":[
+                  {"open":{"day":0,"hour":17,"minute":0,"date":{"year":2026,"month":12,"day":20}},
+                   "close":{"day":1,"hour":2,"minute":0,"date":{"year":2026,"month":12,"day":21}}},
+                  {"open":{"day":6,"hour":17,"minute":0,"date":{"year":2026,"month":12,"day":26}},
+                   "close":{"day":6,"hour":23,"minute":59,"truncated":true,"date":{"year":2026,"month":12,"day":26}}}
+                ]}""");
+
+        assertThat(place.datedPeriods()).containsExactly(
+                period("2026-12-20T17:00", "2026-12-21T02:00"),
+                period("2026-12-26T17:00", null)
+        );
     }
 
     @Test

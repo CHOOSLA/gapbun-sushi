@@ -128,6 +128,40 @@ class CandidateServiceTest {
     }
 
     @Test
+    void keepsAPlaceOfAnotherDishOutOfTheDeckThatFoundIt() {
+        NormalizedUpstreamPlace sushiChain = openAllWeek("sushi-chain", "sushi", null);
+        givenUpstream(FoodMood.RAMEN, openAllWeek("ramen-shop", "ramen", null), sushiChain);
+        givenUpstream(FoodMood.SUSHI);
+        assertThat(search(FoodMood.RAMEN)).extracting(CandidateItemDto::id).contains("sushi-chain");
+
+        // 대표 타입이 스시로 바뀌어 돌아오면 라멘 덱에서 빠지고 스시 덱에 남는다
+        givenUpstream(FoodMood.RAMEN, openAllWeek("ramen-shop", "ramen", null), ofAnotherDish(sushiChain));
+        setTokyoTime("2026-12-26T12:00");
+        assertThat(search(FoodMood.RAMEN)).extracting(CandidateItemDto::id).containsExactly("ramen-shop");
+        assertThat(search(FoodMood.SUSHI)).extracting(CandidateItemDto::id).containsExactly("sushi-chain");
+    }
+
+    @Test
+    void showsAPlaceInTheMealDeckAfterItTurnsFromACafeIntoARestaurant() {
+        givenUpstream(FoodMood.CAFE, openAllWeek("turned", "cafe", null));
+        givenUpstream(FoodMood.ALL, openAllWeek("turned", "western", null));
+
+        assertThat(search(FoodMood.CAFE)).extracting(CandidateItemDto::id).containsExactly("turned");
+        assertThat(search(FoodMood.ALL)).extracting(CandidateItemDto::category).containsExactly("western");
+    }
+
+    @Test
+    void showsRestaurantsAtTheEdgeToANeighbourInTheSameCell() {
+        givenUpstream(FoodMood.ALL, openAllWeek("center", "ramen", null), movedTo(139.7099, openAllWeek("edge", "ramen", null)));
+
+        assertThat(search(FoodMood.ALL)).extracting(CandidateItemDto::id).containsExactly("center");
+        // 72m 옆에서 열면 수집 기록은 함께 쓰되, 앞 사람의 반경 밖에 있던 식당도 나와야 한다
+        assertThat(candidateService.findCandidates(LAT, 139.7014, 800, FoodMood.ALL, false, 0).candidates())
+                .extracting(CandidateItemDto::id).containsExactlyInAnyOrder("center", "edge");
+        verifyUpstreamCalls(FoodMood.ALL, 1);
+    }
+
+    @Test
     void collectsAgainWhenOpeningHoursExpireEvenIfTheHotCacheIsWarm() {
         givenUpstream(FoodMood.ALL, openAllWeek("first-week", "ramen", null));
         assertThat(search(FoodMood.ALL)).extracting(CandidateItemDto::id).containsExactly("first-week");
@@ -177,14 +211,61 @@ class CandidateServiceTest {
         Thread waiting = new Thread(second);
         waiting.start();
         // 두 번째 요청이 첫 요청을 기다리기 시작한 뒤에 수집을 끝낸다
-        for (int i = 0; i < 1_000 && waiting.getState() != Thread.State.BLOCKED; i++) {
-            Thread.sleep(10);
-        }
+        awaitWaiting(waiting);
         finishCollecting.countDown();
 
         assertThat(first.get(10, TimeUnit.SECONDS)).extracting(CandidateItemDto::id).containsExactly("shared");
         assertThat(second.get(10, TimeUnit.SECONDS)).extracting(CandidateItemDto::id).containsExactly("shared");
         verifyUpstreamCalls(FoodMood.ALL, 1);
+    }
+
+    @Test
+    void sharesTheFailureBetweenSimultaneousRequestsForTheSameCell() throws Exception {
+        CountDownLatch collecting = new CountDownLatch(1);
+        CountDownLatch failNow = new CountDownLatch(1);
+        when(googlePlacesClient.fetchPlaces(anyDouble(), anyDouble(), anyInt(), eq(FoodMood.ALL), any(), any()))
+                .thenAnswer(invocation -> {
+                    collecting.countDown();
+                    failNow.await(10, TimeUnit.SECONDS);
+                    throw new UpstreamPlacesException("timeout", null);
+                });
+
+        FutureTask<List<CandidateItemDto>> first = new FutureTask<>(() -> search(FoodMood.ALL));
+        FutureTask<List<CandidateItemDto>> second = new FutureTask<>(() -> search(FoodMood.ALL));
+        new Thread(first).start();
+        assertThat(collecting.await(10, TimeUnit.SECONDS)).isTrue();
+        Thread waiting = new Thread(second);
+        waiting.start();
+        awaitWaiting(waiting);
+        failNow.countDown();
+
+        assertThatThrownBy(() -> first.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(UpstreamPlacesException.class);
+        assertThatThrownBy(() -> second.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(UpstreamPlacesException.class);
+        verifyUpstreamCalls(FoodMood.ALL, 1);
+    }
+
+    @Test
+    void collectsTilesOfUnrelatedAreasAtTheSameTime() throws Exception {
+        double farLat = LAT + 0.1;
+        givenTruncatedUpstream(FoodMood.ALL);
+        searchAtDepth(0);
+        candidateService.findCandidates(farLat, LNG, 800, FoodMood.ALL, false, 0);
+        CyclicBarrier bothCollecting = new CyclicBarrier(2);
+        when(googlePlacesClient.fetchPlaces(anyDouble(), anyDouble(), anyInt(), eq(FoodMood.ALL), any(), any()))
+                .thenAnswer(invocation -> {
+                    bothCollecting.await(5, TimeUnit.SECONDS);
+                    return new UpstreamPlaces(List.of(), true);
+                });
+
+        FutureTask<CandidateResponse> here = new FutureTask<>(() -> searchAtDepth(1));
+        FutureTask<CandidateResponse> far = new FutureTask<>(
+                () -> candidateService.findCandidates(farLat, LNG, 800, FoodMood.ALL, false, 1)
+        );
+        new Thread(here).start();
+        new Thread(far).start();
+
+        assertThat(here.get(20, TimeUnit.SECONDS).depth()).isEqualTo(1);
+        assertThat(far.get(20, TimeUnit.SECONDS).depth()).isEqualTo(1);
     }
 
     @Test
@@ -248,9 +329,7 @@ class CandidateServiceTest {
         assertThat(collecting.await(10, TimeUnit.SECONDS)).isTrue();
         Thread waiting = new Thread(second);
         waiting.start();
-        for (int i = 0; i < 1_000 && waiting.getState() != Thread.State.BLOCKED; i++) {
-            Thread.sleep(10);
-        }
+        awaitWaiting(waiting);
         finishCollecting.countDown();
 
         assertThat(first.get(10, TimeUnit.SECONDS).candidates()).hasSize(1);
@@ -421,9 +500,31 @@ class CandidateServiceTest {
     private static NormalizedUpstreamPlace rated(String id, double rating, int userRatingCount) {
         NormalizedUpstreamPlace p = openAllWeek(id, "ramen", null);
         return new NormalizedUpstreamPlace(
-                p.placeId(), p.nameKo(), p.nameLocal(), p.category(), p.lat(), p.lng(), rating, userRatingCount,
+                p.placeId(), p.nameKo(), p.nameLocal(), p.category(), true, p.lat(), p.lng(), rating, userRatingCount,
                 p.priceLabel(), p.shortAddress(), p.photoRefs(), p.openingPeriods(), p.openNowSnapshot(), p.datedPeriods()
         );
+    }
+
+    private static NormalizedUpstreamPlace movedTo(double lng, NormalizedUpstreamPlace p) {
+        return new NormalizedUpstreamPlace(
+                p.placeId(), p.nameKo(), p.nameLocal(), p.category(), true, p.lat(), lng, p.rating(), p.userRatingCount(),
+                p.priceLabel(), p.shortAddress(), p.photoRefs(), p.openingPeriods(), p.openNowSnapshot(), p.datedPeriods()
+        );
+    }
+
+    /** 검색한 카테고리와 다른 음식을 파는 식당. */
+    private static NormalizedUpstreamPlace ofAnotherDish(NormalizedUpstreamPlace p) {
+        return new NormalizedUpstreamPlace(
+                p.placeId(), p.nameKo(), p.nameLocal(), p.category(), false, p.lat(), p.lng(), p.rating(), p.userRatingCount(),
+                p.priceLabel(), p.shortAddress(), p.photoRefs(), p.openingPeriods(), p.openNowSnapshot(), p.datedPeriods()
+        );
+    }
+
+    /** 먼저 시작한 수집을 기다리기 시작할 때까지 기다린다. */
+    private static void awaitWaiting(Thread thread) throws InterruptedException {
+        for (int i = 0; i < 1_000 && thread.getState() != Thread.State.WAITING; i++) {
+            Thread.sleep(10);
+        }
     }
 
     /** 주간 영업시간표로는 매일 00:30-23:30 영업 중인 식당. */
@@ -434,7 +535,7 @@ class CandidateServiceTest {
                 .mapToObj(day -> new OpeningPeriod(day, 0, 30, day, 23, 30))
                 .toList();
         return new NormalizedUpstreamPlace(
-                id, "식당 " + id, nameLocal, category, LAT, LNG, 4.2, 120, null, "Shinjuku",
+                id, "식당 " + id, nameLocal, category, true, LAT, LNG, 4.2, 120, null, "Shinjuku",
                 List.of("places/" + id + "/photos/1"), weekly, true, List.of(dated)
         );
     }
