@@ -226,6 +226,16 @@ class GooglePlacesClientTest {
     }
 
     @Test
+    void classifiesByTheJapaneseNameWhenTheDisplayNameHasNoClue() {
+        String generic = place("a", "").replace("ramen_restaurant", "japanese_restaurant");
+        expectSearch("searchNearby", "ko").andRespond(json("{\"places\":[" + generic + "]}"));
+        expectSearch("searchNearby", "ja")
+                .andRespond(json("{\"places\":[{\"id\":\"a\",\"displayName\":{\"text\":\"博多しゃぶしゃぶ彩\"}}]}"));
+
+        assertThat(fetch(FoodMood.ALL)).extracting(NormalizedUpstreamPlace::category).containsExactly("hotpot");
+    }
+
+    @Test
     void japaneseNameFailureKeepsResultsButKoreanSearchFailureIsReported() {
         expectSearch("searchNearby", "ja").andRespond(withServerError());
         expectSearch("searchNearby", "ko").andRespond(json("{\"places\":[" + place("a", "") + "]}"));

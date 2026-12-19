@@ -48,10 +48,20 @@ class FoodMoodTest {
     @ParameterizedTest
     @CsvSource({
             "もつ鍋 田しゅう, HOTPOT", "하카타 미즈타키 나가노, HOTPOT", "鉄なべ餃子, ASIAN", "키친 카레, WESTERN",
-            "もつ焼き 山田, IZAKAYA", "すき焼き 今半, YAKINIKU", "中華そば 青葉, RAMEN", "カレー丼 一番, DONBURI"
+            "もつ焼き 山田, IZAKAYA", "すき焼き 今半, YAKINIKU", "中華そば 青葉, RAMEN", "カレー丼 一番, DONBURI",
+            "しゃぶしゃぶ すき焼きしゃぶ禅 花柚香, HOTPOT", "샤부샤부 스키야키 샤부젠, HOTPOT",
+            "Hakata Shabu Shabu IRODORI, HOTPOT", "Mizutaki Hakataro, HOTPOT", "焼肉 もつ鍋 大黒, YAKINIKU",
+            "원조 하카타 멘타이쥬, DONBURI"
     })
     void nameDecidesTheMoodWhenThePrimaryTypeIsGeneric(String name, FoodMood expected) {
         assertThat(FoodMood.classifyFromPlace(FoodMood.ALL, "japanese_restaurant", List.of(), name)).isEqualTo(expected);
+    }
+
+    @Test
+    void readsTheNextNameOnlyWhenTheFirstOneHasNoClue() {
+        assertThat(classifyGeneric("Samonji", "博多水炊き さもんじ")).isEqualTo(FoodMood.HOTPOT);
+        assertThat(classifyGeneric("하카타 라멘 하나", "もつ鍋 はな")).isEqualTo(FoodMood.RAMEN);
+        assertThat(classifyGeneric("하나", null)).isEqualTo(FoodMood.OTHER);
     }
 
     @Test
@@ -72,5 +82,11 @@ class FoodMoodTest {
 
         assertThat(classifyingTypes).doesNotHaveDuplicates();
         assertThat(FoodMood.values()).allSatisfy(mood -> assertThat(mood.getPlaceTypes()).hasSizeLessThanOrEqualTo(50));
+    }
+
+    private static FoodMood classifyGeneric(String displayName, String japaneseName) {
+        return FoodMood.classifyFromPlace(
+                FoodMood.ALL, "japanese_restaurant", List.of(), displayName, japaneseName
+        );
     }
 }

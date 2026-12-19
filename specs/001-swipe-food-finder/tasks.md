@@ -177,6 +177,17 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ---
 
+## Phase 10: Corrections From Real Google Responses
+
+**Purpose**: Fix what the first real lookups at Tenjin Station (`all` and `hotpot`, 4 searches) showed
+
+- [X] T061 Record the findings in `spec.md` (FR-012), `data-model.md` Sections 1.1 and 3, and `research.md` Sections 3 and 7 before implementation
+- [X] T062 Read the Japanese name when the display name gives no genre, put hot pot words before `すき焼き`, and add the spellings Google returns in `backend/src/main/java/com/gapbunsushi/api/domain/model/FoodMood.java` and `GooglePlacesClient.java`
+- [X] T063 [P] Hide the local name in `frontend/src/features/swipe-deck/ui/MatchOverlay.tsx` when no Japanese name was received
+- [X] T064 Cover T062 and T063 with `FoodMoodTest`, `GooglePlacesClientTest`, and `frontend/tests/match-overlay.test.tsx`
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -190,3 +201,4 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 - **Phase 7 (Live Data Corrections)**: Runs after Phase 6; `T036` first, then `T037`-`T043`, with `T044` written alongside each fix.
 - **Phase 8 (Fukuoka Service Area)**: Runs after Phase 7; `T045` first, then `T046`-`T050` and `T052`, with `T051` written alongside.
 - **Phase 9 (Every Restaurant Nearby)**: Runs after Phase 8; `T053` first, then `T054`-`T057` in order, `T058` and `T059` once the response contract is in place, with `T060` written alongside.
+- **Phase 10 (Corrections From Real Google Responses)**: Runs after Phase 9; `T061` first, then `T062` and `T063` in parallel, with `T064` written alongside.

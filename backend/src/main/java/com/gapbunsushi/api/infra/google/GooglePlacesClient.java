@@ -318,7 +318,11 @@ public class GooglePlacesClient {
                 ? p.displayName().text()
                 : "이름 없는 식당";
 
-        FoodMood classified = FoodMood.classifyFromPlace(requestedMood, p.primaryType(), p.types(), displayText);
+        // 표시용 이름은 한국어로 요청해도 영어 등으로 올 수 있어 일본어 간판 이름을 함께 본다
+        String localName = localNames.get(p.id());
+        FoodMood classified = FoodMood.classifyFromPlace(
+                requestedMood, p.primaryType(), p.types(), displayText, localName
+        );
         String address = p.shortFormattedAddress() != null && !p.shortFormattedAddress().isBlank()
                 ? p.shortFormattedAddress()
                 : (p.formattedAddress() != null ? p.formattedAddress() : "주소 정보 없음");
@@ -331,7 +335,7 @@ public class GooglePlacesClient {
         return new NormalizedUpstreamPlace(
                 p.id(),
                 displayText,
-                localNames.get(p.id()),
+                localName,
                 classified.getId(),
                 p.location().latitude(),
                 p.location().longitude(),

@@ -13,8 +13,8 @@
 |--------|-----------------|----------|-------------|
 | `place_id` (PK) | `VARCHAR(128)` | No | Google Place ID (`ChIJ...`) |
 | `name_ko` | `VARCHAR(200)` | No | 한국어 또는 표시용 상호명 |
-| `name_local` | `VARCHAR(200)` | No | 일본어 현지 원본 상호명 (확정 화면 병기용, FR-012). 일본어 이름을 받지 못하면 `name_ko`와 같다 |
-| `category` | `VARCHAR(32)` | No | 대표 카테고리 (`ramen`, `sushi`, `tonkatsu`, `yakiniku`, `donburi`, `izakaya`, `hotpot`, `western`, `asian`, `cafe`, `other`). 대표 타입, 이름, 검색 카테고리, 보조 타입 순으로 정하며 `all` 덱의 라벨로 쓴다 |
+| `name_local` | `VARCHAR(200)` | No | 일본어 현지 원본 상호명 (확정 화면 병기용, FR-012). 일본어 이름을 받지 못하면 `name_ko`와 같고, 나중에 받으면 채운다 |
+| `category` | `VARCHAR(32)` | No | 대표 카테고리 (`ramen`, `sushi`, `tonkatsu`, `yakiniku`, `donburi`, `izakaya`, `hotpot`, `western`, `asian`, `cafe`, `other`). 대표 타입, 표시용 이름, 일본어 이름, 검색 카테고리, 보조 타입 순으로 정하며 `all` 덱의 라벨로 쓴다 |
 | `lat` | `DOUBLE PRECISION` | No | 위도 (`idx_restaurants_lat_lng` 복합 인덱스) |
 | `lng` | `DOUBLE PRECISION` | No | 경도 (`idx_restaurants_lat_lng` 복합 인덱스) |
 | `rating` | `DOUBLE PRECISION` | No | 평점 (`0.0 ~ 5.0`) |
@@ -124,7 +124,7 @@ Spring Boot가 응답하고 Vite 프론트엔드가 Zod로 검증해 렌더링�
 |-------|------|----------|-----------------|
 | `id` | `string` | Yes | Google Place ID (`ChIJ...`) |
 | `name` | `string` | Yes | 표시용 상호명 (한국어 우선) |
-| `localName` | `string` | Yes | 현지 일본어 원본 상호명 |
+| `localName` | `string` | Yes | 현지 일본어 원본 상호명. 일본어 이름을 받지 못하면 `name`과 같으며, `name`과 같으면 화면에 따로 표시하지 않는다 |
 | `category` | `FoodMoodId` | Yes | `ramen \| sushi \| tonkatsu \| yakiniku \| donburi \| izakaya \| hotpot \| western \| asian \| cafe \| other`. 카테고리를 지정한 조회는 요청한 값, `all` 조회는 식당의 대표 카테고리 |
 | `categoryLabel` | `string` | Yes | 이모지와 중간점이 없는 한국어 태그 (`라멘/면`, `스시/해산물` 등) |
 | `location` | `{ lat: number; lng: number }` | Yes | 식당 위도 및 경도 |

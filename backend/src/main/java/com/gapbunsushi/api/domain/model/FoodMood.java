@@ -102,8 +102,10 @@ public enum FoodMood {
                 .orElseThrow(() -> new IllegalArgumentException("Unsupported mood: " + raw));
     }
 
-    public static FoodMood classifyFromPlace(FoodMood requestedMood, String primaryType, List<String> types, String displayName) {
-        String name = displayName == null ? "" : displayName.toLowerCase();
+    /** names 는 먼저 믿을 이름부터 적는다. 앞 이름에 단서가 없을 때만 다음 이름을 본다. */
+    public static FoodMood classifyFromPlace(
+            FoodMood requestedMood, String primaryType, List<String> types, String... names
+    ) {
         List<String> allTypes = types == null ? List.of() : types;
         String primary = primaryType == null ? "" : primaryType;
 
@@ -113,9 +115,11 @@ public enum FoodMood {
         if (byPrimary != null) {
             return byPrimary;
         }
-        FoodMood byName = fromName(name);
-        if (byName != null) {
-            return byName;
+        for (String name : names) {
+            FoodMood byName = fromName(name);
+            if (byName != null) {
+                return byName;
+            }
         }
         if (requestedMood != null && requestedMood != ALL && requestedMood != OTHER) {
             return requestedMood;
@@ -139,7 +143,11 @@ public enum FoodMood {
         return null;
     }
 
-    private static FoodMood fromName(String name) {
+    private static FoodMood fromName(String rawName) {
+        if (rawName == null) {
+            return null;
+        }
+        String name = rawName.toLowerCase();
         if (containsAny(name, "らーめん", "ラーメン", "ramen", "つけ麺", "うどん", "そば", "라멘", "우동", "소바")) {
             return RAMEN;
         }
@@ -149,16 +157,21 @@ public enum FoodMood {
         if (containsAny(name, "とんかつ", "豚カツ", "天ぷら", "串カツ", "tonkatsu", "tempura", "돈카츠", "돈까스", "텐동", "덴푸라")) {
             return TONKATSU;
         }
-        if (containsAny(name, "焼肉", "ステーキ", "牛たん", "すき焼き", "yakiniku", "야키니쿠", "규카츠")) {
+        if (containsAny(name, "焼肉", "ステーキ", "牛たん", "yakiniku", "야키니쿠", "규카츠")) {
             return YAKINIKU;
         }
-        if (containsAny(name, "もつ鍋", "水炊き", "水たき", "しゃぶしゃぶ", "ちゃんこ", "모츠나베", "미즈타키", "샤브샤브")) {
+        if (containsAny(name, "もつ鍋", "水炊き", "水たき", "しゃぶしゃぶ", "ちゃんこ", "motsunabe", "mizutaki", "shabu",
+                "모츠나베", "미즈타키", "샤브샤브", "샤부샤부")) {
             return HOTPOT;
+        }
+        // 샤부샤부집은 이름에 すき焼き 를 함께 적는 곳이 많아 전골 낱말보다 나중에 본다
+        if (name.contains("すき焼き")) {
+            return YAKINIKU;
         }
         if (containsAny(name, "居酒屋", "焼き鳥", "焼鳥", "もつ焼", "izakaya", "yakitori", "이자카야", "야키토리")) {
             return IZAKAYA;
         }
-        if (containsAny(name, "定食", "丼", "牛丼", "덮밥", "정식")) {
+        if (containsAny(name, "定食", "丼", "牛丼", "うな重", "めんたい重", "덮밥", "정식", "멘타이쥬")) {
             return DONBURI;
         }
         if (containsAny(name, "中華", "中国料理", "餃子", "韓国料理", "タイ料理", "インド料理", "중화", "중국", "교자", "만두")) {

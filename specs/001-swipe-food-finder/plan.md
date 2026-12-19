@@ -21,7 +21,7 @@
 
 **Testing**:
 - **Backend**: JUnit 5 + AssertJ + Spring MockMvc (`TokyoOpeningHoursEvaluatorTest`, `GeoCalculatorTest`, `FoodMoodTest`, `SearchAreaPlannerTest`, `CandidateServiceTest`, `GooglePlacesClientTest`, `SeedDataInitializerTest`, `TestKeyIsolationTest`, `CandidateControllerTest`, `PresetControllerTest`, `PhotoProxyControllerTest`). 모든 백엔드 테스트는 `src/test/resources/config/application.yml`로 API 키를 비운 채 실행한다
-- **Frontend**: Vitest (`swipe-store.test.ts`, `current-location.test.ts`)  
+- **Frontend**: Vitest (`swipe-store.test.ts`, `current-location.test.ts`, `match-overlay.test.tsx`)  
 
 **Target Platform**: 모바일 웹 브라우저 우선 (iOS Safari, Android Chrome - `100dvh` 터치 잠금 뷰포트 및 PWA 매니페스트) + Linux/Docker 서버 (Spring Boot 및 PostgreSQL)  
 
@@ -130,6 +130,7 @@ frontend/                           # Vite + React 19 + TypeScript (FSD-Lite SPA
 │       └── lib/                    # preloadImages.ts
 └── tests/
     ├── swipe-store.test.ts
+    ├── match-overlay.test.tsx
     └── current-location.test.ts
 ```
 
