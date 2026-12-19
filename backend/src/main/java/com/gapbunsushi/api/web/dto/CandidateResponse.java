@@ -7,6 +7,8 @@ public record CandidateResponse(
         boolean cacheHit,
         long serverElapsedMs,
         QueryContext context,
+        int depth,
+        int remaining,
         List<CandidateItemDto> candidates
 ) {
     public record QueryContext(

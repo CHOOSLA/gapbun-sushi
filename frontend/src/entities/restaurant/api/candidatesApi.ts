@@ -1,11 +1,11 @@
 import {
   CandidateResponseSchema,
-  TOKYO_PRESETS_FALLBACK,
-  TokyoPresetSchema,
+  HUB_PRESETS_FALLBACK,
+  HubPresetSchema,
   WALKING_RADIUS_META,
   type CandidateResponse,
+  type HubPreset,
   type SelectableMoodId,
-  type TokyoPreset,
   type WalkingRadiusStep,
 } from '@/entities/restaurant/model/schema';
 import { z } from 'zod';
@@ -18,6 +18,8 @@ export interface FetchCandidatesParams {
   radiusStep: WalkingRadiusStep;
   mood: SelectableMoodId;
   relaxQuality?: boolean;
+  /** 반경 안에서 이어서 조회한 구역이 이 값보다 적으면 서버가 다음 구역 하나를 더 수집한다 */
+  depth?: number;
   signal?: AbortSignal;
 }
 
@@ -31,6 +33,7 @@ export async function fetchCandidates(
     radius: String(radiusMeters),
     mood: params.mood,
     relaxQuality: String(Boolean(params.relaxQuality)),
+    depth: String(params.depth ?? 0),
   });
 
   const res = await fetch(`${API_BASE}/api/v1/candidates?${search.toString()}`, {
@@ -57,20 +60,20 @@ export async function fetchCandidates(
 }
 
 const PresetsResponseSchema = z.object({
-  presets: z.array(TokyoPresetSchema).min(1),
+  presets: z.array(HubPresetSchema).min(1),
 });
 
-export async function fetchTokyoPresets(): Promise<ReadonlyArray<TokyoPreset>> {
+export async function fetchHubPresets(): Promise<ReadonlyArray<HubPreset>> {
   try {
     const res = await fetch(`${API_BASE}/api/v1/presets`, {
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) {
-      return TOKYO_PRESETS_FALLBACK;
+      return HUB_PRESETS_FALLBACK;
     }
     const parsed = PresetsResponseSchema.parse(await res.json());
     return parsed.presets;
   } catch {
-    return TOKYO_PRESETS_FALLBACK;
+    return HUB_PRESETS_FALLBACK;
   }
 }

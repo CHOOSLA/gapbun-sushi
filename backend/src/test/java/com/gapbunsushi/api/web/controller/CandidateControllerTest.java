@@ -11,11 +11,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.gapbunsushi.api.domain.entity.RestaurantEntity;
-import com.gapbunsushi.api.domain.model.CachedRestaurantRecord;
+import com.gapbunsushi.api.domain.model.CandidateSnapshot;
 import com.gapbunsushi.api.domain.repository.RestaurantRepository;
 import com.github.benmanes.caffeine.cache.Cache;
 import java.time.Instant;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -35,7 +34,7 @@ class CandidateControllerTest {
     private RestaurantRepository restaurantRepository;
 
     @Autowired
-    private Cache<String, List<CachedRestaurantRecord>> gridCandidatesCache;
+    private Cache<String, CandidateSnapshot> gridCandidatesCache;
 
     @Test
     void returnsOpenCandidatesWithinRadiusAndExcludesClosedOrPhotoLessPlaces() throws Exception {
@@ -102,6 +101,24 @@ class CandidateControllerTest {
                         .param("lat", "35.6896")
                         .param("lng", "139.7006")
                         .param("radius", "9999"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_PARAMS")));
+    }
+
+    @Test
+    void seedModeHasNothingMoreToCollectAndRejectsNegativeDepth() throws Exception {
+        mockMvc.perform(get("/api/v1/candidates")
+                        .param("lat", "35.6896")
+                        .param("lng", "139.7006")
+                        .param("depth", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.depth", is(0)))
+                .andExpect(jsonPath("$.remaining", is(0)));
+
+        mockMvc.perform(get("/api/v1/candidates")
+                        .param("lat", "35.6896")
+                        .param("lng", "139.7006")
+                        .param("depth", "-1"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code", is("INVALID_PARAMS")));
     }

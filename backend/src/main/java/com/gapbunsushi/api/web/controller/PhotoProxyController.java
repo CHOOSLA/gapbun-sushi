@@ -22,7 +22,7 @@ public class PhotoProxyController {
     private static final Pattern GOOGLE_PHOTO_REF_PATTERN =
             Pattern.compile("^places/[A-Za-z0-9_-]+/photos/[A-Za-z0-9_-]+$");
     private static final Pattern MOCK_PHOTO_REF_PATTERN =
-            Pattern.compile("^mock/(ramen|sushi|tonkatsu|yakiniku|donburi|izakaya)/[1-3]$");
+            Pattern.compile("^mock/(ramen|sushi|tonkatsu|yakiniku|donburi|izakaya|hotpot|western|asian|cafe)/[1-3]$");
 
     private static final Map<String, String> CURATED_MOCK_PHOTOS = Map.ofEntries(
             Map.entry("mock/ramen/1", "https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=720&q=80"),
@@ -38,7 +38,15 @@ public class PhotoProxyController {
             Map.entry("mock/donburi/1", "https://images.unsplash.com/photo-1512058564366-18510be2db19?auto=format&fit=crop&w=720&q=80"),
             Map.entry("mock/donburi/2", "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=720&q=80"),
             Map.entry("mock/izakaya/1", "https://images.unsplash.com/photo-1526318896980-cf78c088247c?auto=format&fit=crop&w=720&q=80"),
-            Map.entry("mock/izakaya/2", "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=720&q=80")
+            Map.entry("mock/izakaya/2", "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=720&q=80"),
+            Map.entry("mock/hotpot/1", "https://images.unsplash.com/photo-1583835746434-cf1534674b41?auto=format&fit=crop&w=720&q=80"),
+            Map.entry("mock/hotpot/2", "https://images.unsplash.com/photo-1588566565463-180a5b2090d2?auto=format&fit=crop&w=720&q=80"),
+            Map.entry("mock/western/1", "https://images.unsplash.com/photo-1551183053-bf91a1d81141?auto=format&fit=crop&w=720&q=80"),
+            Map.entry("mock/western/2", "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=720&q=80"),
+            Map.entry("mock/asian/1", "https://images.unsplash.com/photo-1534422298391-e4f8c172dddb?auto=format&fit=crop&w=720&q=80"),
+            Map.entry("mock/asian/2", "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=720&q=80"),
+            Map.entry("mock/cafe/1", "https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=720&q=80"),
+            Map.entry("mock/cafe/2", "https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&w=720&q=80")
     );
 
     private final GooglePlacesClient googlePlacesClient;

@@ -1,0 +1,5 @@
+# 저장소 루트 .env 에 실제 키가 있어도 테스트가 Google 을 호출하지 않게 한다.
+# config/ 아래에 두어야 main 의 application.yml 을 가리지 않고 이 값만 덮어쓴다.
+app:
+  places:
+    api-key: ""

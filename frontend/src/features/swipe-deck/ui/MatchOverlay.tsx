@@ -90,10 +90,12 @@ export function MatchOverlay() {
               <h1 id={titleId} className="mt-1 text-lg font-bold leading-snug text-zinc-900">
                 {selected.name}
               </h1>
-              <div className="mt-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs">
-                <span className="text-zinc-500">현지 상호명: </span>
-                <strong className="font-semibold text-zinc-900">{selected.localName}</strong>
-              </div>
+              {selected.localName !== selected.name && (
+                <div className="mt-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs">
+                  <span className="text-zinc-500">현지 상호명: </span>
+                  <strong className="font-semibold text-zinc-900">{selected.localName}</strong>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-2 text-xs tabular-nums">

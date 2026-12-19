@@ -1,4 +1,4 @@
-# Specification Quality Checklist: 갑분스시 - 도쿄 내 위치 기반 즉결 스와이프 식당 선택 (Solo MVP)
+# Specification Quality Checklist: 갑분스시 - 도쿄와 후쿠오카 위치 기반 즉결 스와이프 식당 선택 (Solo MVP)
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-08

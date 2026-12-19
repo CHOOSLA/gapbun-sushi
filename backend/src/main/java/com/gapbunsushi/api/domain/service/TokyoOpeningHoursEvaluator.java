@@ -1,11 +1,14 @@
 package com.gapbunsushi.api.domain.service;
 
+import com.gapbunsushi.api.domain.model.DatedOpeningPeriod;
 import com.gapbunsushi.api.domain.model.OpeningPeriod;
 import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.springframework.stereotype.Component;
 
@@ -14,6 +17,8 @@ public class TokyoOpeningHoursEvaluator {
 
     public static final ZoneId TOKYO_ZONE = ZoneId.of("Asia/Tokyo");
     public static final int CLOSING_SOON_THRESHOLD_MINUTES = 40;
+    // Google currentOpeningHours 는 요청일 0시부터 7일치를 준다
+    public static final int CURRENT_HOURS_WINDOW_DAYS = 7;
     private static final int MINUTES_PER_DAY = 24 * 60;
     private static final int MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
@@ -55,22 +60,67 @@ public class TokyoOpeningHoursEvaluator {
 
             int remainingMinutes = computeRemainingMinutesIfInside(nowWeekMinute, start, end);
             if (remainingMinutes > 0) {
-                ZonedDateTime closesAt = tokyoNow
-                        .withSecond(0)
-                        .withNano(0)
-                        .plusMinutes(remainingMinutes);
-                boolean closingSoon = remainingMinutes <= CLOSING_SOON_THRESHOLD_MINUTES;
-                String label = closesAt.format(HH_MM) + " 마감";
-                return new OpeningEvaluation(
-                        true,
-                        closingSoon,
-                        closesAt.toInstant().toString(),
-                        label
-                );
+                return openFor(remainingMinutes, tokyoNow);
             }
         }
 
         return OpeningEvaluation.closed();
+    }
+
+    /**
+     * 임시 휴무와 특별 영업시간이 반영된 날짜별 구간으로 판별한다.
+     * 주간 영업 구간은 7일 범위 끝에서 잘린 구간의 마감 시각을 채울 때만 쓴다.
+     */
+    public OpeningEvaluation evaluateDated(
+            List<DatedOpeningPeriod> datedPeriods,
+            List<OpeningPeriod> weeklyPeriods,
+            Instant nowInstant
+    ) {
+        ZonedDateTime tokyoNow = nowInstant.atZone(TOKYO_ZONE);
+        LocalDateTime now = tokyoNow.toLocalDateTime().truncatedTo(ChronoUnit.MINUTES);
+
+        for (DatedOpeningPeriod period : datedPeriods) {
+            if (now.isBefore(period.opensAt())) {
+                continue;
+            }
+            if (period.closesAt() == null) {
+                return openPastWindowEnd(weeklyPeriods, nowInstant);
+            }
+            if (now.isBefore(period.closesAt())) {
+                return openFor(ChronoUnit.MINUTES.between(now, period.closesAt()), tokyoNow);
+            }
+        }
+
+        return OpeningEvaluation.closed();
+    }
+
+    /** fetchedAt 에 받은 currentOpeningHours 의 7일 범위가 끝나는 시각. */
+    public Instant currentHoursValidUntil(Instant fetchedAt) {
+        return startOfTokyoDay(fetchedAt, CURRENT_HOURS_WINDOW_DAYS);
+    }
+
+    private OpeningEvaluation openPastWindowEnd(List<OpeningPeriod> weeklyPeriods, Instant nowInstant) {
+        OpeningEvaluation weekly = evaluate(weeklyPeriods, false, nowInstant);
+        // 오늘을 넘겨 영업하는 구간이므로 오늘 안에 끝나는 주간 마감 시각은 특별 영업시간과 맞지 않는다
+        boolean weeklyCloseFits = weekly.closesAtIso() == null
+                || !Instant.parse(weekly.closesAtIso()).isBefore(startOfTokyoDay(nowInstant, 1));
+        return weekly.isOpenNow() && weeklyCloseFits
+                ? weekly
+                : new OpeningEvaluation(true, false, null, null);
+    }
+
+    private OpeningEvaluation openFor(long remainingMinutes, ZonedDateTime tokyoNow) {
+        ZonedDateTime closesAt = tokyoNow.truncatedTo(ChronoUnit.MINUTES).plusMinutes(remainingMinutes);
+        return new OpeningEvaluation(
+                true,
+                remainingMinutes <= CLOSING_SOON_THRESHOLD_MINUTES,
+                closesAt.toInstant().toString(),
+                closesAt.format(HH_MM) + " 마감"
+        );
+    }
+
+    private Instant startOfTokyoDay(Instant instant, int daysLater) {
+        return instant.atZone(TOKYO_ZONE).toLocalDate().plusDays(daysLater).atStartOfDay(TOKYO_ZONE).toInstant();
     }
 
     private int computeRemainingMinutesIfInside(int now, int start, int end) {

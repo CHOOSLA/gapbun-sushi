@@ -131,6 +131,76 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ---
 
+## Phase 7: Live Data Corrections
+
+**Purpose**: Fix behaviors that break constitution II, FR-002, FR-008, and FR-012 once real Google Places data is used, and keep tests off the billed API
+
+- [X] T036 Update `spec.md`, `data-model.md`, `research.md`, `contracts/places-api-proxy.md`, and `plan.md` before implementation (temporary closures, multi-category membership, collection strategy)
+- [X] T037 Evaluate `currentOpeningHours` dated periods ahead of the weekly schedule, exclude non-`OPERATIONAL` places, and expire grid cells and restaurants together at `hours_valid_until` (`data-model.md` Section 2.1) in `TokyoOpeningHoursEvaluator.java`, `GooglePlacesClient.java`, and `CandidateService.java`
+- [X] T038 Collect mood searches regardless of open status with up to 2 pages via `nextPageToken` in `backend/src/main/java/com/gapbunsushi/api/infra/google/GooglePlacesClient.java`
+- [X] T039 Record every mood search that returned a restaurant in `restaurant_moods` (`data-model.md` Section 1.4) so it stays in each matching deck, in `RestaurantEntity.java`, `RestaurantRepository.java`, `FoodMood.java`, and `CandidateService.java`
+- [X] T040 Fetch Japanese display names with a parallel name-only `languageCode: ja` search for `RestaurantCandidate.localName` in `GooglePlacesClient.java`
+- [X] T041 Remove restaurants collected without dated periods once at live startup so they are collected again, in `backend/src/main/java/com/gapbunsushi/api/infra/seed/TokyoSeedDataInitializer.java`
+- [X] T042 Blank `app.places.api-key` for every backend test in `backend/src/test/resources/config/application.yml`
+- [X] T043 Serialize simultaneous first lookups of the same grid cell and concurrent upserts in `CandidateService.java` so that they neither fail with a primary key conflict nor repeat upstream calls
+- [X] T044 Cover T037-T043 with `TokyoOpeningHoursEvaluatorTest`, `GooglePlacesClientTest`, `FoodMoodTest`, `CandidateServiceTest`, `TokyoSeedDataInitializerTest`, and `TestKeyIsolationTest` in `backend/src/test/java/com/gapbunsushi/api/`
+
+---
+
+## Phase 8: Fukuoka Service Area
+
+**Purpose**: Serve Fukuoka next to Tokyo with hubs concentrated around Tenjin, on the same candidate pipeline
+
+- [X] T045 Update `.specify/memory/constitution.md` wording, `spec.md` (US1, US3, FR-001, FR-010, SC-005, Assumptions), `data-model.md` Sections 4.3 and 4.4, `contracts/places-api-proxy.md` Section 3, `research.md` Section 6, `plan.md`, and `quickstart.md` before implementation
+- [X] T046 Replace `TokyoPreset` with `HubPreset` (adds `cityLabel`) holding the Tokyo and Fukuoka hubs in `backend/src/main/java/com/gapbunsushi/api/domain/model/HubPreset.java`
+- [X] T047 Rename `TokyoSeedDataInitializer` to `SeedDataInitializer`, add Fukuoka seeds, and fill in seeds that are missing from a seed-only database in `backend/src/main/java/com/gapbunsushi/api/infra/seed/SeedDataInitializer.java`
+- [X] T048 Replace the `Tokyo` fallback for missing addresses with `주소 정보 없음` in `backend/src/main/java/com/gapbunsushi/api/infra/google/GooglePlacesClient.java`
+- [X] T049 [P] Replace `useTokyoLocation.ts` with `frontend/src/features/location-context/model/currentLocation.ts`, which accepts GPS positions inside either service area (`data-model.md` Section 4.4)
+- [X] T050 Group hubs by city in `PresetPickerSheet.tsx` and replace Tokyo-only copy in `App.tsx`, `index.html`, and `manifest.webmanifest`
+- [X] T051 Cover T046-T049 with `PresetControllerTest`, `SeedDataInitializerTest`, `GooglePlacesClientTest`, and `frontend/tests/current-location.test.ts`
+- [X] T052 Let the hub sheet reopen after the browser closes it before a hub is chosen (Android back, Escape) in `useSwipeStore.ts` and `PresetPickerSheet.tsx`, covered by `frontend/tests/swipe-store.test.ts`
+
+---
+
+## Phase 9: Every Restaurant Nearby
+
+**Purpose**: Make every restaurant inside the walking radius reachable in both cities while spending upstream calls only when cards run out
+
+- [X] T053 Update `spec.md` (US1, US2, FR-002, FR-006, FR-008, FR-013, FR-014, SC-006, Assumptions), `data-model.md` Sections 1.2 to 1.5, 3, 4.1 and 5, `contracts/places-api-proxy.md` Section 1, `research.md` Sections 3 and 7, `plan.md`, and `quickstart.md` before implementation
+- [X] T054 Add the `hotpot`, `western`, `asian`, and `cafe` moods and classify by Google place type lists in `backend/src/main/java/com/gapbunsushi/api/domain/model/FoodMood.java`
+- [X] T055 Search by place type for moods without a text query, widen the `all` search to every meal type, and report truncated results in `backend/src/main/java/com/gapbunsushi/api/infra/google/GooglePlacesClient.java`
+- [X] T056 Add `SearchTile` and `SearchAreaPlanner` (`data-model.md` Section 1.5) in `backend/src/main/java/com/gapbunsushi/api/domain/service/` and the `truncated` column in `SyncedGridCellEntity.java`
+- [X] T057 Collect one more tile when `depth` asks for it, return `depth` and `remaining`, drop the 25 card limit, keep cafes out of `all`, and fall back to stored restaurants when the first lookup fails in `CandidateService.java`, `CandidateController.java`, and `CandidateResponse.java`
+- [X] T058 [P] Add seeds and mock photos for the new moods in `SeedDataInitializer.java` and `PhotoProxyController.java`
+- [X] T059 Append the next tile when 3 or fewer cards remain, wait for the user after a tile without new restaurants, keep passed restaurants out when the radius widens or the quality floor drops, and offer retry in `useSwipeStore.ts`, `EmptyDeckState.tsx`, `App.tsx`, `schema.ts`, and `candidatesApi.ts`
+- [X] T060 Cover T054-T059 with `FoodMoodTest`, `GooglePlacesClientTest`, `SearchAreaPlannerTest`, `CandidateServiceTest`, `CandidateControllerTest`, `SeedDataInitializerTest`, and `frontend/tests/swipe-store.test.ts`
+
+---
+
+## Phase 10: Corrections From Real Google Responses
+
+**Purpose**: Fix what the first real lookups at Tenjin Station (`all` and `hotpot`, 4 searches) showed
+
+- [X] T061 Record the findings in `spec.md` (FR-012), `data-model.md` Sections 1.1 and 3, and `research.md` Sections 3 and 7 before implementation
+- [X] T062 Read the Japanese name when the display name gives no genre, put hot pot words before `すき焼き`, and add the spellings Google returns in `backend/src/main/java/com/gapbunsushi/api/domain/model/FoodMood.java` and `GooglePlacesClient.java`
+- [X] T063 [P] Hide the local name in `frontend/src/features/swipe-deck/ui/MatchOverlay.tsx` when no Japanese name was received
+- [X] T064 Cover T062 and T063 with `FoodMoodTest`, `GooglePlacesClientTest`, and `frontend/tests/match-overlay.test.tsx`
+
+---
+
+## Phase 11: Corrections From the Pre-Merge Review
+
+**Purpose**: Fix edge cases found while reviewing the whole change before the pull request
+
+- [X] T065 Record the rules in `data-model.md` Sections 1.1, 1.3, 1.4, and 2.1 and `contracts/places-api-proxy.md` Section 1 before implementation
+- [X] T066 Use the `date` Google sends with each opening time in `GooglePlacesClient.java`, so that a request crossing midnight in Japan does not shift a period by a week
+- [X] T067 Add the requested position to the `gridCandidatesCache` key in `CandidateService.java`, so that a neighbour in the same grid cell sees the restaurants and tiles at the edge of their own radius
+- [X] T068 Share one collection, including its failure, between simultaneous requests for the same area and stop unrelated areas from waiting on each other in `CandidateService.java`
+- [X] T069 Keep a place whose primary type is ramen, sushi, tonkatsu, or yakiniku out of the other three decks, and let a place that changed from a cafe to a restaurant into the `all` deck, in `FoodMood.java`, `GooglePlacesClient.java`, `RestaurantEntity.java`, and `CandidateService.java`
+- [X] T070 Cover T066-T069 with `GooglePlacesClientTest`, `CandidateServiceTest`, and `FoodMoodTest`
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -141,3 +211,8 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 - **Phase 4 (US2 - P2 Undo & Filters)**: Depends on Phase 2 and extends `useSwipeStore` and `App.tsx` from US1 (`T024`, `T026`, `T027` can run in parallel).
 - **Phase 5 (US3 - P3 Tokyo Hub Presets)**: `T029` and `T030` can run in parallel right after Phase 2; `T031`-`T032` integrate into `App.tsx`.
 - **Phase 6 (Polish)**: Runs after US1-US3 complete.
+- **Phase 7 (Live Data Corrections)**: Runs after Phase 6; `T036` first, then `T037`-`T043`, with `T044` written alongside each fix.
+- **Phase 8 (Fukuoka Service Area)**: Runs after Phase 7; `T045` first, then `T046`-`T050` and `T052`, with `T051` written alongside.
+- **Phase 9 (Every Restaurant Nearby)**: Runs after Phase 8; `T053` first, then `T054`-`T057` in order, `T058` and `T059` once the response contract is in place, with `T060` written alongside.
+- **Phase 10 (Corrections From Real Google Responses)**: Runs after Phase 9; `T061` first, then `T062` and `T063` in parallel, with `T064` written alongside.
+- **Phase 11 (Corrections From the Pre-Merge Review)**: Runs after Phase 10; `T065` first, then `T066`-`T069`, with `T070` written alongside.

@@ -1,24 +1,20 @@
-export const TOKYO_BOUNDS = {
-  minLat: 35.5,
-  maxLat: 35.85,
-  minLng: 139.5,
-  maxLng: 139.95,
-} as const;
+const SERVICE_AREAS = [
+  // 도쿄 23구
+  { minLat: 35.5, maxLat: 35.85, minLng: 139.5, maxLng: 139.95 },
+  // 후쿠오카 시내, 후쿠오카 공항, 다자이후
+  { minLat: 33.48, maxLat: 33.72, minLng: 130.25, maxLng: 130.56 },
+] as const;
 
 export type FallbackReason =
   | 'permission_denied'
   | 'timeout_or_unavailable'
-  | 'outside_tokyo'
+  | 'outside_service_area'
   | 'manual';
 
-export function isWithinTokyoBounds(lat: number, lng: number): boolean {
-  return (
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    lat >= TOKYO_BOUNDS.minLat &&
-    lat <= TOKYO_BOUNDS.maxLat &&
-    lng >= TOKYO_BOUNDS.minLng &&
-    lng <= TOKYO_BOUNDS.maxLng
+export function isWithinServiceArea(lat: number, lng: number): boolean {
+  return SERVICE_AREAS.some(
+    (area) =>
+      lat >= area.minLat && lat <= area.maxLat && lng >= area.minLng && lng <= area.maxLng
   );
 }
 
@@ -26,7 +22,7 @@ export type GeolocationOutcome =
   | { ok: true; lat: number; lng: number }
   | { ok: false; reason: FallbackReason };
 
-export function detectTokyoGpsPosition(timeoutMs = 5000): Promise<GeolocationOutcome> {
+export function detectGpsPosition(timeoutMs = 5000): Promise<GeolocationOutcome> {
   return new Promise((resolve) => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       resolve({ ok: false, reason: 'timeout_or_unavailable' });
@@ -51,8 +47,8 @@ export function detectTokyoGpsPosition(timeoutMs = 5000): Promise<GeolocationOut
       (pos) => {
         globalThis.clearTimeout(timer);
         const { latitude, longitude } = pos.coords;
-        if (!isWithinTokyoBounds(latitude, longitude)) {
-          finish({ ok: false, reason: 'outside_tokyo' });
+        if (!isWithinServiceArea(latitude, longitude)) {
+          finish({ ok: false, reason: 'outside_service_area' });
           return;
         }
         finish({ ok: true, lat: latitude, lng: longitude });

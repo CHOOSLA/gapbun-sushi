@@ -1,4 +1,4 @@
-import { detectTokyoGpsPosition } from '@/features/location-context/model/useTokyoLocation';
+import { detectGpsPosition } from '@/features/location-context/model/currentLocation';
 import { PresetPickerSheet } from '@/features/location-context/ui/PresetPickerSheet';
 import { MoodRadiusBar } from '@/features/mood-filter/ui/MoodRadiusBar';
 import { useSwipeStore } from '@/features/swipe-deck/model/useSwipeStore';
@@ -14,6 +14,7 @@ export function App() {
   const dataMode = useSwipeStore((s) => s.dataMode);
   const serverElapsedMs = useSwipeStore((s) => s.serverElapsedMs);
   const errorMessage = useSwipeStore((s) => s.errorMessage);
+  const isCollecting = useSwipeStore((s) => s.isCollecting);
   const applyGpsLocation = useSwipeStore((s) => s.applyGpsLocation);
   const requirePreset = useSwipeStore((s) => s.requirePreset);
   const openPresetSheet = useSwipeStore((s) => s.openPresetSheet);
@@ -21,7 +22,7 @@ export function App() {
 
   useEffect(() => {
     let mounted = true;
-    void detectTokyoGpsPosition(4500).then((outcome) => {
+    void detectGpsPosition(4500).then((outcome) => {
       if (!mounted) {
         return;
       }
@@ -36,6 +37,9 @@ export function App() {
     };
   }, [applyGpsLocation, requirePreset]);
 
+  // 마지막 카드까지 넘겼는데 다음 구역을 아직 조회하는 중이면 덱 소진 화면 대신 기다리게 한다
+  const isWaitingForMore = phase === 'empty_deck' && isCollecting;
+
   return (
     <div className="mx-auto flex h-dvh w-full max-w-md flex-col justify-between bg-[#FAF9F6] px-4 pb-4 pt-3.5 text-zinc-900">
       {/* Header */}
@@ -47,7 +51,7 @@ export function App() {
             </span>
             {dataMode === 'mock' && (
               <span
-                title="실시간 장소 API 연동 전 내장 도쿄 거점 시드로 동작합니다"
+                title="실시간 장소 API 연동 전 내장 거점 시드로 동작합니다"
                 className="rounded border border-zinc-300 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600"
               >
                 시드 데이터
@@ -81,7 +85,7 @@ export function App() {
 
       {/* Main Decision Viewport */}
       <main className="my-3 min-h-0 flex-1">
-        {(phase === 'locating' || phase === 'loading_deck') && (
+        {(phase === 'locating' || phase === 'loading_deck' || isWaitingForMore) && (
           <div className="flex h-full w-full flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-white p-6 text-center">
             <div className="h-7 w-7 animate-spin rounded-full border-2 border-zinc-900 border-t-transparent" />
             <p className="mt-4 text-sm font-semibold text-zinc-900">
@@ -98,21 +102,21 @@ export function App() {
         {phase === 'preset_required' && (
           <div className="flex h-full w-full flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-white p-6 text-center">
             <p className="text-sm font-semibold text-zinc-800">
-              탐색할 도쿄 기준 거점을 선택해 주세요
+              탐색할 기준 거점을 선택해 주세요
             </p>
             <button
               type="button"
               onClick={openPresetSheet}
               className="mt-4 rounded-xl bg-zinc-900 px-5 py-2.5 text-xs font-semibold text-white"
             >
-              도쿄 거점 선택
+              거점 선택
             </button>
           </div>
         )}
 
         {(phase === 'swiping' || phase === 'matched') && <SwipeDeck />}
 
-        {phase === 'empty_deck' && <EmptyDeckState />}
+        {phase === 'empty_deck' && !isWaitingForMore && <EmptyDeckState />}
 
         {phase === 'error' && (
           <div className="flex h-full w-full flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-white p-6 text-center">

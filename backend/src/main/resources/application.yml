@@ -1,5 +1,8 @@
 server:
   port: ${PORT:8080}
+  # 후보 수에 상한이 없어 응답이 커질 수 있으므로 로밍 전송량을 줄인다
+  compression:
+    enabled: true
 
 spring:
   application:
@@ -28,6 +31,8 @@ app:
     api-key: ${GOOGLE_PLACES_API_KEY:}
     base-url: https://places.googleapis.com/v1
     grid-ttl-days: 7
+    # 문구 검색 한 번에 이어 받을 쪽 수 (쪽당 20곳, Google 상한 3쪽). 카드가 모자라면 다음 구역을 이어서 조회하므로 1쪽이면 된다
+    text-search-max-pages: 1
     candidate-cache-ttl-minutes: 5
     photo-cache-ttl-hours: 24
   cors:

@@ -3,6 +3,7 @@ package com.gapbunsushi.api.domain.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.gapbunsushi.api.domain.model.DatedOpeningPeriod;
 import com.gapbunsushi.api.domain.model.OpeningPeriod;
 import java.util.Collections;
 import java.util.List;
@@ -17,6 +18,7 @@ public class RestaurantJsonCodec {
 
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<OpeningPeriod>> PERIOD_LIST_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<DatedOpeningPeriod>> DATED_PERIOD_LIST_TYPE = new TypeReference<>() {};
 
     private final ObjectMapper objectMapper;
 
@@ -60,6 +62,31 @@ public class RestaurantJsonCodec {
             return objectMapper.readValue(json, PERIOD_LIST_TYPE);
         } catch (JsonProcessingException e) {
             log.warn("opening periods JSON 해석 실패: {}", e.getOriginalMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    /** null 은 Google 이 날짜별 영업시간을 제공하지 않았다는 뜻이므로 빈 배열로 바꾸지 않고 그대로 둔다. */
+    public String writeDatedPeriods(List<DatedOpeningPeriod> periods) {
+        if (periods == null) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(periods);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to serialize dated opening periods", e);
+        }
+    }
+
+    public List<DatedOpeningPeriod> readDatedPeriods(String json) {
+        if (json == null) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, DATED_PERIOD_LIST_TYPE);
+        } catch (JsonProcessingException e) {
+            // 알 수 없는 영업시간을 영업 중으로 보이지 않게 휴무로 다룬다
+            log.warn("dated opening periods JSON 해석 실패: {}", e.getOriginalMessage());
             return Collections.emptyList();
         }
     }
