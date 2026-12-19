@@ -2,8 +2,11 @@ package com.gapbunsushi.api.domain.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class FoodMoodTest {
 
@@ -29,5 +32,45 @@ class FoodMoodTest {
         )).isEqualTo(FoodMood.SUSHI);
         assertThat(FoodMood.classifyFromPlace(FoodMood.ALL, "japanese_restaurant", List.of(), "하나"))
                 .isEqualTo(FoodMood.OTHER);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "hot_pot_restaurant, HOTPOT", "japanese_curry_restaurant, WESTERN", "hamburger_restaurant, WESTERN",
+            "bistro, WESTERN", "chinese_restaurant, ASIAN", "korean_restaurant, ASIAN", "kebab_shop, ASIAN",
+            "noodle_shop, RAMEN", "tonkatsu_restaurant, TONKATSU", "yakiniku_restaurant, YAKINIKU",
+            "yakitori_restaurant, IZAKAYA", "coffee_shop, CAFE", "food_court, OTHER"
+    })
+    void primaryTypeDecidesTheMood(String primaryType, FoodMood expected) {
+        assertThat(FoodMood.classifyFromPlace(FoodMood.ALL, primaryType, List.of(), "하나")).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "もつ鍋 田しゅう, HOTPOT", "하카타 미즈타키 나가노, HOTPOT", "鉄なべ餃子, ASIAN", "키친 카레, WESTERN",
+            "もつ焼き 山田, IZAKAYA", "すき焼き 今半, YAKINIKU", "中華そば 青葉, RAMEN", "カレー丼 一番, DONBURI"
+    })
+    void nameDecidesTheMoodWhenThePrimaryTypeIsGeneric(String name, FoodMood expected) {
+        assertThat(FoodMood.classifyFromPlace(FoodMood.ALL, "japanese_restaurant", List.of(), name)).isEqualTo(expected);
+    }
+
+    @Test
+    void secondaryCafeTypeDoesNotTurnAMealPlaceIntoACafe() {
+        assertThat(FoodMood.classifyFromPlace(
+                FoodMood.ALL, "restaurant", List.of("cafe", "bakery", "italian_restaurant"), "하나"
+        )).isEqualTo(FoodMood.WESTERN);
+        assertThat(FoodMood.classifyFromPlace(FoodMood.ALL, "restaurant", List.of("cafe"), "하나"))
+                .isEqualTo(FoodMood.OTHER);
+    }
+
+    @Test
+    void everyPlaceTypeBelongsToOneMoodAndFitsOneRequest() {
+        List<String> classifyingTypes = Arrays.stream(FoodMood.values())
+                .filter(mood -> mood != FoodMood.ALL)
+                .flatMap(mood -> mood.getPlaceTypes().stream())
+                .toList();
+
+        assertThat(classifyingTypes).doesNotHaveDuplicates();
+        assertThat(FoodMood.values()).allSatisfy(mood -> assertThat(mood.getPlaceTypes()).hasSizeLessThanOrEqualTo(50));
     }
 }

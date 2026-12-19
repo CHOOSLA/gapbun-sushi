@@ -1,6 +1,7 @@
 import { fetchCandidates } from '@/entities/restaurant/api/candidatesApi';
 import {
   HUB_PRESETS_FALLBACK,
+  WALKING_RADIUS_META,
   type HubPreset,
   type RestaurantCandidate,
   type SelectableMoodId,
@@ -43,6 +44,13 @@ export interface SwipeSessionStore {
   serverElapsedMs: number | null;
   relaxQuality: boolean;
   errorMessage: string | null;
+  /** 반경 안의 구역 가운데 이어서 조회한 수와 남은 수 */
+  depth: number;
+  remaining: number;
+  isCollecting: boolean;
+  /** 직전 구역에서 새 식당을 찾지 못했거나 조회에 실패하면 false. 사용자가 직접 요청할 때까지 자동으로 조회하지 않는다 */
+  canAutoCollect: boolean;
+  collectError: string | null;
 
   requirePreset: (reason: FallbackReason) => void;
   openPresetSheet: () => void;
@@ -50,6 +58,7 @@ export interface SwipeSessionStore {
   applyGpsLocation: (lat: number, lng: number) => Promise<void>;
   applyPresetLocation: (preset: HubPreset) => Promise<void>;
   loadDeck: (opts?: { relaxQuality?: boolean }) => Promise<void>;
+  collectMore: () => Promise<void>;
   setDeckForTest: (candidates: RestaurantCandidate[]) => void;
   swipeLeft: () => void;
   swipeRight: () => void;
@@ -63,6 +72,9 @@ export interface SwipeSessionStore {
 
 const DEFAULT_SHINJUKU = HUB_PRESETS_FALLBACK[0];
 
+// 남은 카드가 이만큼 이하가 되면 다음 구역을 이어서 조회한다
+const LOW_DECK_SIZE = 3;
+
 let activeAbortController: AbortController | null = null;
 
 function preloadUpcoming(deck: ReadonlyArray<RestaurantCandidate>) {
@@ -73,6 +85,20 @@ function preloadUpcoming(deck: ReadonlyArray<RestaurantCandidate>) {
     }
   }
   preloadCandidateImages(urls);
+}
+
+/** 사용자의 조작 한 번에 한 번만 부른다. 조회가 끝난 뒤 스스로 되풀이하면 호출 비용이 계속 든다. */
+function collectWhenLow({ deck, canAutoCollect, collectMore }: SwipeSessionStore) {
+  if (deck.length <= LOW_DECK_SIZE && canAutoCollect) {
+    void collectMore();
+  }
+}
+
+/** 브라우저나 응답 검증이 만든 영문 오류는 화면에 그대로 내보내지 않는다. */
+function toFailureMessage(err: unknown): string {
+  return err instanceof Error && err.name === 'Error'
+    ? err.message
+    : '네트워크 연결이 불안정합니다. 다시 시도해 주세요.';
 }
 
 export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
@@ -97,6 +123,11 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
   serverElapsedMs: null,
   relaxQuality: false,
   errorMessage: null,
+  depth: 0,
+  remaining: 0,
+  isCollecting: false,
+  canAutoCollect: true,
+  collectError: null,
 
   requirePreset: (reason) => {
     set({
@@ -164,6 +195,10 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
       errorMessage: null,
       relaxQuality,
       selectedCandidate: null,
+      remaining: 0,
+      isCollecting: false,
+      canAutoCollect: true,
+      collectError: null,
     });
 
     try {
@@ -175,6 +210,9 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
         relaxQuality,
         signal: controller.signal,
       });
+      if (controller.signal.aborted) {
+        return;
+      }
 
       const dismissedSet = new Set(dismissedIds);
       const filteredDeck = response.candidates.filter((c) => !dismissedSet.has(c.id));
@@ -186,19 +224,62 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
         dataMode: response.dataMode,
         cacheHit: response.cacheHit,
         serverElapsedMs: response.serverElapsedMs,
+        depth: response.depth,
+        remaining: response.remaining,
         phase: filteredDeck.length > 0 ? 'swiping' : 'empty_deck',
+      });
+      collectWhenLow(get());
+    } catch (err) {
+      if (controller.signal.aborted) {
+        return;
+      }
+      set({ phase: 'error', errorMessage: toFailureMessage(err) });
+    }
+  },
+
+  collectMore: async () => {
+    const { context, relaxQuality, depth, remaining, isCollecting } = get();
+    if (remaining === 0 || isCollecting) {
+      return;
+    }
+    const controller = new AbortController();
+    activeAbortController = controller;
+    set({ isCollecting: true, collectError: null });
+
+    try {
+      const response = await fetchCandidates({
+        lat: context.lat,
+        lng: context.lng,
+        radiusStep: context.radiusStep,
+        mood: context.mood,
+        relaxQuality,
+        depth: depth + 1,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      const { deck, dismissedIds, phase } = get();
+      const knownIds = new Set([...dismissedIds, ...deck.map((c) => c.id)]);
+      const newCards = response.candidates.filter((c) => !knownIds.has(c.id));
+      const nextDeck = [...deck, ...newCards];
+
+      preloadUpcoming(nextDeck);
+
+      set({
+        deck: nextDeck,
+        depth: response.depth,
+        remaining: response.remaining,
+        isCollecting: false,
+        canAutoCollect: newCards.length > 0,
+        phase: phase === 'empty_deck' && nextDeck.length > 0 ? 'swiping' : phase,
       });
     } catch (err) {
       if (controller.signal.aborted) {
         return;
       }
-      set({
-        phase: 'error',
-        errorMessage:
-          err instanceof Error
-            ? err.message
-            : '네트워크 연결이 불안정합니다. 다시 시도해 주세요.',
-      });
+      set({ isCollecting: false, canAutoCollect: false, collectError: toFailureMessage(err) });
     }
   },
 
@@ -209,6 +290,11 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
       passedStack: [],
       dismissedIds: [],
       selectedCandidate: null,
+      depth: 0,
+      remaining: 0,
+      isCollecting: false,
+      canAutoCollect: true,
+      collectError: null,
     });
   },
 
@@ -227,6 +313,7 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
         : [...dismissedIds, current.id],
       phase: rest.length > 0 ? 'swiping' : 'empty_deck',
     });
+    collectWhenLow(get());
   },
 
   swipeRight: () => {
@@ -279,12 +366,16 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
   },
 
   setRadiusStep: async (radiusStep) => {
-    if (get().context.radiusStep === radiusStep && get().phase === 'swiping') {
+    const previousStep = get().context.radiusStep;
+    if (previousStep === radiusStep && get().phase === 'swiping') {
       return;
     }
+    // 반경을 넓히는 것은 이어서 더 보겠다는 뜻이므로 이미 넘긴 식당을 다시 내보내지 않는다
+    const isWider =
+      WALKING_RADIUS_META[radiusStep].meters > WALKING_RADIUS_META[previousStep].meters;
     set((state) => ({
-      passedStack: [],
-      dismissedIds: [],
+      passedStack: isWider ? state.passedStack : [],
+      dismissedIds: isWider ? state.dismissedIds : [],
       selectedCandidate: null,
       relaxQuality: false,
       context: { ...state.context, radiusStep },
@@ -293,7 +384,6 @@ export const useSwipeStore = create<SwipeSessionStore>((set, get) => ({
   },
 
   reloadWithRelaxedQuality: async () => {
-    set({ passedStack: [], dismissedIds: [] });
     await get().loadDeck({ relaxQuality: true });
   },
 

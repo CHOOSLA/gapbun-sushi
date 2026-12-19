@@ -8,6 +8,10 @@ export const FoodMoodIdSchema = z.enum([
   'yakiniku',
   'donburi',
   'izakaya',
+  'hotpot',
+  'western',
+  'asian',
+  'cafe',
   'other',
 ]);
 
@@ -37,6 +41,10 @@ export const FOOD_MOOD_CHIPS: ReadonlyArray<{
   { id: 'yakiniku', label: '야키니쿠/육류' },
   { id: 'donburi', label: '덮밥/정식' },
   { id: 'izakaya', label: '이자카야' },
+  { id: 'hotpot', label: '전골/나베' },
+  { id: 'western', label: '카레/양식' },
+  { id: 'asian', label: '중식/아시아' },
+  { id: 'cafe', label: '카페/디저트' },
 ];
 
 export const RestaurantCandidateSchema = z.object({
@@ -75,6 +83,8 @@ export const CandidateResponseSchema = z.object({
     radius: z.number().int(),
     mood: z.string(),
   }),
+  depth: z.number().int().nonnegative(),
+  remaining: z.number().int().nonnegative(),
   candidates: z.array(RestaurantCandidateSchema),
 });
 

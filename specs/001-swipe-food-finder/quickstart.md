@@ -59,3 +59,8 @@ pnpm dev
 ### 시나리오 C - 로컬 영업시간 엔진 브레이크 타임 및 마감 임박 검증 (헌장 II, FR-009)
 1. `.\gradlew.bat test` 실행 시 `TokyoOpeningHoursEvaluatorTest`에서 브레이크 타임 매장이 제외되고, 마감 40분 전 매장에 `isClosingSoon: true`가 부여되며, 자정 넘김 심야 영업과 임시 휴무, 특별 영업시간이 정확히 판별되는지 확인한다.
 2. 같은 실행에서 `CandidateServiceTest`가 실데이터 모드의 규칙(수집 뒤에 문을 연 식당 노출, 영업 정보 만료 시 재수집, 여러 카테고리 덱 유지)을 검증하는지 확인한다.
+
+### 시나리오 D - 주변 음식점 이어서 조회 (FR-013, FR-014)
+1. `GOOGLE_PLACES_API_KEY`를 설정한 서버에서 `GET http://localhost:8080/api/v1/candidates?lat=33.5913&lng=130.3986&radius=800&mood=all`을 호출하면 `depth: 0`과 1 이상의 `remaining`이 오는지 확인한다. 이 호출은 Google 검색을 2회 사용한다.
+2. 같은 주소에 `&depth=1`을 붙여 호출하면 후보가 늘고 `depth: 1`이 오는지 확인한다. 같은 요청을 다시 보내면 Google을 호출하지 않고 같은 결과가 온다.
+3. 앱에서 남은 카드가 3장 이하가 될 때까지 넘기면 덱 뒤에 새 식당이 이어지는지 확인한다.

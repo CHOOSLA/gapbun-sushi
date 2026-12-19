@@ -1,17 +1,21 @@
 package com.gapbunsushi.api.domain.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.gapbunsushi.api.config.AppInfrastructureConfig;
-import com.gapbunsushi.api.domain.model.CachedRestaurantRecord;
+import com.gapbunsushi.api.domain.model.CandidateSnapshot;
 import com.gapbunsushi.api.domain.model.DatedOpeningPeriod;
 import com.gapbunsushi.api.domain.model.FoodMood;
 import com.gapbunsushi.api.domain.model.OpeningPeriod;
@@ -19,7 +23,10 @@ import com.gapbunsushi.api.domain.repository.RestaurantRepository;
 import com.gapbunsushi.api.domain.repository.SyncedGridCellRepository;
 import com.gapbunsushi.api.infra.google.GooglePlacesClient;
 import com.gapbunsushi.api.infra.google.GooglePlacesClient.NormalizedUpstreamPlace;
+import com.gapbunsushi.api.infra.google.GooglePlacesClient.UpstreamPlaces;
+import com.gapbunsushi.api.infra.google.UpstreamPlacesException;
 import com.gapbunsushi.api.web.dto.CandidateItemDto;
+import com.gapbunsushi.api.web.dto.CandidateResponse;
 import com.github.benmanes.caffeine.cache.Cache;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -31,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
@@ -45,7 +53,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @ImportAutoConfiguration(JacksonAutoConfiguration.class)
 @Import({
-        AppInfrastructureConfig.class, CandidateService.class, GeoCalculator.class,
+        AppInfrastructureConfig.class, CandidateService.class, GeoCalculator.class, SearchAreaPlanner.class,
         TokyoOpeningHoursEvaluator.class, RestaurantJsonCodec.class
 })
 class CandidateServiceTest {
@@ -69,7 +77,7 @@ class CandidateServiceTest {
     private SyncedGridCellRepository syncedGridCellRepository;
 
     @Autowired
-    private Cache<String, List<CachedRestaurantRecord>> gridCandidatesCache;
+    private Cache<String, CandidateSnapshot> gridCandidatesCache;
 
     @BeforeEach
     void setUp() {
@@ -107,6 +115,7 @@ class CandidateServiceTest {
         givenUpstream(FoodMood.TONKATSU, openAllWeek("katsudon-shop", "tonkatsu", null));
         givenUpstream(FoodMood.DONBURI, openAllWeek("katsudon-shop", "donburi", null));
         givenUpstream(FoodMood.ALL, openAllWeek("katsudon-shop", "other", null));
+        givenUpstream(FoodMood.RAMEN);
 
         search(FoodMood.TONKATSU);
         search(FoodMood.DONBURI);
@@ -158,7 +167,7 @@ class CandidateServiceTest {
                 .thenAnswer(invocation -> {
                     collecting.countDown();
                     finishCollecting.await(10, TimeUnit.SECONDS);
-                    return List.of(openAllWeek("shared", "ramen", null));
+                    return new UpstreamPlaces(List.of(openAllWeek("shared", "ramen", null)), false);
                 });
 
         FutureTask<List<CandidateItemDto>> first = new FutureTask<>(() -> search(FoodMood.ALL));
@@ -185,7 +194,7 @@ class CandidateServiceTest {
             when(googlePlacesClient.fetchPlaces(anyDouble(), anyDouble(), anyInt(), eq(mood), any(), any()))
                     .thenAnswer(invocation -> {
                         bothCollected.await(10, TimeUnit.SECONDS);
-                        return List.of(openAllWeek("katsudon-shop", mood.getId(), null));
+                        return new UpstreamPlaces(List.of(openAllWeek("katsudon-shop", mood.getId(), null)), false);
                     });
         }
 
@@ -198,8 +207,178 @@ class CandidateServiceTest {
         assertThat(donburi.get(20, TimeUnit.SECONDS)).extracting(CandidateItemDto::id).containsExactly("katsudon-shop");
     }
 
+    @Test
+    void collectsOneTileForEachAdditionalDepthAndNoneForARepeatedRequest() {
+        givenTruncatedUpstream(FoodMood.ALL, openAllWeek("first", "ramen", null));
+        CandidateResponse first = searchAtDepth(0);
+        assertThat(first.depth()).isZero();
+        assertThat(first.remaining()).isPositive();
+
+        givenTruncatedUpstream(FoodMood.ALL, openAllWeek("second", "ramen", null));
+        CandidateResponse second = searchAtDepth(1);
+        assertThat(second.candidates()).extracting(CandidateItemDto::id).containsExactlyInAnyOrder("first", "second");
+        assertThat(second.depth()).isEqualTo(1);
+        assertThat(second.remaining()).isGreaterThan(first.remaining());
+        assertThat(second.cacheHit()).isFalse();
+
+        // 응답을 받지 못해 같은 요청을 다시 보내거나 처음부터 다시 열어도 더 호출하지 않는다
+        assertThat(searchAtDepth(1).cacheHit()).isTrue();
+        gridCandidatesCache.invalidateAll();
+        assertThat(searchAtDepth(1).candidates()).hasSize(2);
+        assertThat(searchAtDepth(0).depth()).isEqualTo(1);
+        verifyUpstreamCalls(FoodMood.ALL, 2);
+    }
+
+    @Test
+    void sharesOneTileBetweenSimultaneousRequestsForTheSameDepth() throws Exception {
+        givenTruncatedUpstream(FoodMood.ALL);
+        searchAtDepth(0);
+        CountDownLatch collecting = new CountDownLatch(1);
+        CountDownLatch finishCollecting = new CountDownLatch(1);
+        when(googlePlacesClient.fetchPlaces(anyDouble(), anyDouble(), anyInt(), eq(FoodMood.ALL), any(), any()))
+                .thenAnswer(invocation -> {
+                    collecting.countDown();
+                    finishCollecting.await(10, TimeUnit.SECONDS);
+                    return new UpstreamPlaces(List.of(openAllWeek("next", "ramen", null)), true);
+                });
+
+        FutureTask<CandidateResponse> first = new FutureTask<>(() -> searchAtDepth(1));
+        FutureTask<CandidateResponse> second = new FutureTask<>(() -> searchAtDepth(1));
+        new Thread(first).start();
+        assertThat(collecting.await(10, TimeUnit.SECONDS)).isTrue();
+        Thread waiting = new Thread(second);
+        waiting.start();
+        for (int i = 0; i < 1_000 && waiting.getState() != Thread.State.BLOCKED; i++) {
+            Thread.sleep(10);
+        }
+        finishCollecting.countDown();
+
+        assertThat(first.get(10, TimeUnit.SECONDS).candidates()).hasSize(1);
+        assertThat(second.get(10, TimeUnit.SECONDS).candidates()).hasSize(1);
+        assertThat(second.get().depth()).isEqualTo(1);
+        verifyUpstreamCalls(FoodMood.ALL, 2);
+    }
+
+    @Test
+    void stopsWhenTheFirstSearchReturnedEverything() {
+        givenUpstream(FoodMood.ALL, openAllWeek("only", "ramen", null));
+
+        assertThat(searchAtDepth(0).remaining()).isZero();
+        assertThat(searchAtDepth(5).candidates()).hasSize(1);
+        verifyUpstreamCalls(FoodMood.ALL, 1);
+    }
+
+    @Test
+    void tileSearchCoversTheWholeTileAroundTheUser() {
+        givenTruncatedUpstream(FoodMood.ALL);
+        searchAtDepth(1);
+
+        ArgumentCaptor<Double> lat = ArgumentCaptor.forClass(Double.class);
+        ArgumentCaptor<Double> lng = ArgumentCaptor.forClass(Double.class);
+        ArgumentCaptor<Integer> radius = ArgumentCaptor.forClass(Integer.class);
+        ArgumentCaptor<GeoCalculator.BoundingBox> box = ArgumentCaptor.forClass(GeoCalculator.BoundingBox.class);
+        verify(googlePlacesClient, times(2)).fetchPlaces(
+                lat.capture(), lng.capture(), radius.capture(), eq(FoodMood.ALL), box.capture(), any()
+        );
+
+        // 첫 조회는 고른 반경에 격자 여유를 더한 만큼만 본다
+        assertThat(radius.getAllValues().get(0)).isEqualTo(880);
+        GeoCalculator.BoundingBox tile = box.getValue();
+        assertThat(LAT).isBetween(tile.minLat(), tile.maxLat());
+        assertThat(LNG).isBetween(tile.minLng(), tile.maxLng());
+        GeoCalculator geo = new GeoCalculator();
+        for (double cornerLat : new double[] {tile.minLat(), tile.maxLat()}) {
+            for (double cornerLng : new double[] {tile.minLng(), tile.maxLng()}) {
+                assertThat(geo.distanceMeters(lat.getValue(), lng.getValue(), cornerLat, cornerLng))
+                        .isLessThanOrEqualTo(radius.getValue());
+            }
+        }
+    }
+
+    @Test
+    void returnsEveryPassingRestaurantBeyondTheOldLimitOfTwentyFive() {
+        givenUpstream(FoodMood.ALL, IntStream.range(0, 60)
+                .mapToObj(i -> openAllWeek("shop-" + i, "ramen", null))
+                .toArray(NormalizedUpstreamPlace[]::new));
+
+        assertThat(search(FoodMood.ALL)).hasSize(60);
+    }
+
+    @Test
+    void showsCafesOnlyInTheCafeDeck() {
+        givenUpstream(FoodMood.CAFE, openAllWeek("coffee", "cafe", null));
+        givenUpstream(FoodMood.ALL, openAllWeek("ramen-shop", "ramen", null));
+
+        assertThat(search(FoodMood.CAFE)).extracting(CandidateItemDto::id).containsExactly("coffee");
+        assertThat(search(FoodMood.ALL)).extracting(CandidateItemDto::id).containsExactly("ramen-shop");
+    }
+
+    @Test
+    void showsNewlyCollectedRestaurantsInDecksThatWereAlreadyOpened() {
+        givenUpstream(FoodMood.ALL, openAllWeek("popular", "sushi", null));
+        givenUpstream(FoodMood.RAMEN, openAllWeek("ramen-shop", "ramen", null));
+        assertThat(search(FoodMood.ALL)).extracting(CandidateItemDto::id).containsExactly("popular");
+
+        search(FoodMood.RAMEN);
+
+        // 캐시에 남은 전체 덱을 그대로 돌려주면 방금 찾은 라멘집이 빠진다
+        assertThat(search(FoodMood.ALL)).extracting(CandidateItemDto::id)
+                .containsExactlyInAnyOrder("popular", "ramen-shop");
+        verifyUpstreamCalls(FoodMood.ALL, 1);
+    }
+
+    @Test
+    void answersWithStoredRestaurantsWhenTheFirstSearchOfANewAreaFails() {
+        givenTruncatedUpstream(FoodMood.ALL, openAllWeek("stored", "ramen", null));
+        searchAtDepth(0);
+        givenUpstreamFailure(FoodMood.ALL);
+
+        // 첫 조회의 원을 벗어나는 400m 떨어진 위치
+        CandidateResponse fallback = candidateService.findCandidates(LAT + 0.0036, LNG, 800, FoodMood.ALL, false, 0);
+        assertThat(fallback.candidates()).extracting(CandidateItemDto::id).containsExactly("stored");
+        assertThat(fallback.remaining()).isPositive();
+
+        // 더 보여달라는 요청에는 실패를 알리고, 한 요청에서 잇달아 호출하지 않는다
+        clearInvocations(googlePlacesClient);
+        assertThatThrownBy(() -> candidateService.findCandidates(LAT + 0.0036, LNG, 800, FoodMood.ALL, false, 1))
+                .isInstanceOf(UpstreamPlacesException.class);
+        verifyUpstreamCalls(FoodMood.ALL, 1);
+
+        // 실패한 응답은 캐시에 싣지 않아 다음 요청에서 다시 시도한다
+        givenTruncatedUpstream(FoodMood.ALL, openAllWeek("recovered", "ramen", null));
+        assertThat(candidateService.findCandidates(LAT + 0.0036, LNG, 800, FoodMood.ALL, false, 0).candidates())
+                .extracting(CandidateItemDto::id).containsExactlyInAnyOrder("stored", "recovered");
+    }
+
+    @Test
+    void reportsUpstreamFailureWhenNothingIsStoredOrTheNextTileFails() {
+        givenUpstreamFailure(FoodMood.ALL);
+        assertThatThrownBy(() -> searchAtDepth(0)).isInstanceOf(UpstreamPlacesException.class);
+
+        givenTruncatedUpstream(FoodMood.ALL, openAllWeek("stored", "ramen", null));
+        searchAtDepth(0);
+        givenUpstreamFailure(FoodMood.ALL);
+        assertThatThrownBy(() -> searchAtDepth(1)).isInstanceOf(UpstreamPlacesException.class);
+        assertThat(searchAtDepth(0).candidates()).extracting(CandidateItemDto::id).containsExactly("stored");
+    }
+
+    @Test
+    void lowersTheQualityFloorOnlyOnRequest() {
+        givenUpstream(FoodMood.ALL,
+                rated("trusted", 3.8, 30), rated("low-rating", 3.0, 500), rated("few-reviews", 4.5, 5),
+                rated("bad", 2.9, 500), rated("unverified", 5.0, 4));
+
+        assertThat(search(FoodMood.ALL)).extracting(CandidateItemDto::id).containsExactly("trusted");
+        assertThat(candidateService.findCandidates(LAT, LNG, 800, FoodMood.ALL, true, 0).candidates())
+                .extracting(CandidateItemDto::id).containsExactlyInAnyOrder("trusted", "low-rating", "few-reviews");
+    }
+
     private List<CandidateItemDto> search(FoodMood mood) {
-        return candidateService.findCandidates(LAT, LNG, 800, mood, false).candidates();
+        return candidateService.findCandidates(LAT, LNG, 800, mood, false, 0).candidates();
+    }
+
+    private CandidateResponse searchAtDepth(int depth) {
+        return candidateService.findCandidates(LAT, LNG, 800, FoodMood.ALL, false, depth);
     }
 
     private void setTokyoTime(String localDateTime) {
@@ -209,8 +388,21 @@ class CandidateServiceTest {
     }
 
     private void givenUpstream(FoodMood mood, NormalizedUpstreamPlace... places) {
-        when(googlePlacesClient.fetchPlaces(anyDouble(), anyDouble(), anyInt(), eq(mood), any(), any()))
-                .thenReturn(List.of(places));
+        givenUpstream(mood, new UpstreamPlaces(List.of(places), false));
+    }
+
+    private void givenTruncatedUpstream(FoodMood mood, NormalizedUpstreamPlace... places) {
+        givenUpstream(mood, new UpstreamPlaces(List.of(places), true));
+    }
+
+    private void givenUpstream(FoodMood mood, UpstreamPlaces found) {
+        doReturn(found).when(googlePlacesClient)
+                .fetchPlaces(anyDouble(), anyDouble(), anyInt(), eq(mood), any(), any());
+    }
+
+    private void givenUpstreamFailure(FoodMood mood) {
+        doThrow(new UpstreamPlacesException("quota", null)).when(googlePlacesClient)
+                .fetchPlaces(anyDouble(), anyDouble(), anyInt(), eq(mood), any(), any());
     }
 
     private void verifyUpstreamCalls(FoodMood mood, int count) {
@@ -224,6 +416,14 @@ class CandidateServiceTest {
 
     private static NormalizedUpstreamPlace place(String id, String category, DatedOpeningPeriod... dated) {
         return place(id, category, null, dated);
+    }
+
+    private static NormalizedUpstreamPlace rated(String id, double rating, int userRatingCount) {
+        NormalizedUpstreamPlace p = openAllWeek(id, "ramen", null);
+        return new NormalizedUpstreamPlace(
+                p.placeId(), p.nameKo(), p.nameLocal(), p.category(), p.lat(), p.lng(), rating, userRatingCount,
+                p.priceLabel(), p.shortAddress(), p.photoRefs(), p.openingPeriods(), p.openNowSnapshot(), p.datedPeriods()
+        );
     }
 
     /** 주간 영업시간표로는 매일 00:30-23:30 영업 중인 식당. */

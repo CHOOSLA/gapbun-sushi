@@ -3,10 +3,12 @@ package com.gapbunsushi.api.domain.service;
 import com.gapbunsushi.api.domain.entity.RestaurantEntity;
 import com.gapbunsushi.api.domain.entity.SyncedGridCellEntity;
 import com.gapbunsushi.api.domain.model.CachedRestaurantRecord;
+import com.gapbunsushi.api.domain.model.CandidateSnapshot;
 import com.gapbunsushi.api.domain.model.FoodMood;
 import com.gapbunsushi.api.domain.repository.RestaurantRepository;
 import com.gapbunsushi.api.domain.repository.SyncedGridCellRepository;
 import com.gapbunsushi.api.infra.google.GooglePlacesClient;
+import com.gapbunsushi.api.infra.google.UpstreamPlacesException;
 import com.gapbunsushi.api.web.dto.CandidateItemDto;
 import com.gapbunsushi.api.web.dto.CandidateResponse;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -19,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,9 +40,10 @@ public class CandidateService {
     private final SyncedGridCellRepository syncedGridCellRepository;
     private final GooglePlacesClient googlePlacesClient;
     private final GeoCalculator geoCalculator;
+    private final SearchAreaPlanner searchAreaPlanner;
     private final TokyoOpeningHoursEvaluator openingHoursEvaluator;
     private final RestaurantJsonCodec jsonCodec;
-    private final Cache<String, List<CachedRestaurantRecord>> gridCandidatesCache;
+    private final Cache<String, CandidateSnapshot> gridCandidatesCache;
     private final TransactionTemplate transactionTemplate;
     private final long gridTtlDays;
     private final Clock clock;
@@ -52,9 +56,10 @@ public class CandidateService {
             SyncedGridCellRepository syncedGridCellRepository,
             GooglePlacesClient googlePlacesClient,
             GeoCalculator geoCalculator,
+            SearchAreaPlanner searchAreaPlanner,
             TokyoOpeningHoursEvaluator openingHoursEvaluator,
             RestaurantJsonCodec jsonCodec,
-            Cache<String, List<CachedRestaurantRecord>> gridCandidatesCache,
+            Cache<String, CandidateSnapshot> gridCandidatesCache,
             TransactionTemplate transactionTemplate,
             @Value("${app.places.grid-ttl-days:7}") long gridTtlDays,
             Clock clock
@@ -63,6 +68,7 @@ public class CandidateService {
         this.syncedGridCellRepository = syncedGridCellRepository;
         this.googlePlacesClient = googlePlacesClient;
         this.geoCalculator = geoCalculator;
+        this.searchAreaPlanner = searchAreaPlanner;
         this.openingHoursEvaluator = openingHoursEvaluator;
         this.jsonCodec = jsonCodec;
         this.gridCandidatesCache = gridCandidatesCache;
@@ -76,32 +82,35 @@ public class CandidateService {
             double lng,
             int radiusMeters,
             FoodMood mood,
-            boolean relaxQuality
+            boolean relaxQuality,
+            int depth
     ) {
         long startNanos = System.nanoTime();
         Instant now = Instant.now(clock);
 
-        String syncGridKey = geoCalculator.gridKey(lat, lng, mood.getId());
-        String hotCacheKey = syncGridKey + ":" + radiusMeters;
+        String areaKey = searchAreaPlanner.firstSearchKey(lat, lng, radiusMeters, mood);
 
         // Tier 1: Pure in-memory Caffeine lookup (0 JDBC connections, 0 SQL, 0 JSON parsing)
-        List<CachedRestaurantRecord> records = gridCandidatesCache.getIfPresent(hotCacheKey);
-        if (records != null && !allUsableAt(records, now)) {
-            // 캐시에 실린 뒤 영업 정보 기한이 지났으므로 다시 읽는다
-            records = null;
+        CandidateSnapshot snapshot = gridCandidatesCache.getIfPresent(areaKey);
+        boolean wantsNextTile = snapshot != null && snapshot.remaining() > 0 && snapshot.depth() < depth;
+        if (snapshot != null && (wantsNextTile || !allUsableAt(snapshot.records(), now))) {
+            // 다음 구역을 요청했거나, 캐시에 실린 뒤 영업 정보 기한이 지났으므로 다시 읽는다
+            snapshot = null;
         }
-        boolean cacheHit = (records != null);
+        boolean cacheHit = (snapshot != null);
 
-        if (records == null) {
-            GeoCalculator.BoundingBox box = geoCalculator.boundingBox(lat, lng, radiusMeters);
-            CacheLoadResult loaded = loadFromDbOrUpstream(lat, lng, radiusMeters, mood, syncGridKey, box, now);
-            records = loaded.records();
+        if (snapshot == null) {
+            CacheLoadResult loaded = loadFromDbOrUpstream(lat, lng, radiusMeters, mood, depth, areaKey, now);
+            snapshot = loaded.snapshot();
             cacheHit = loaded.dbHitWithoutUpstream();
-            gridCandidatesCache.put(hotCacheKey, records);
+            if (loaded.cacheable()) {
+                gridCandidatesCache.put(areaKey, snapshot);
+            }
         }
+        List<CachedRestaurantRecord> records = snapshot.records();
 
-        double minRating = relaxQuality ? 3.6 : 3.8;
-        int minRatingCount = relaxQuality ? 10 : 30;
+        double minRating = relaxQuality ? 3.0 : 3.8;
+        int minRatingCount = relaxQuality ? 5 : 30;
 
         // 어느 필터에서 몇 곳이 빠졌는지 남긴다 (실데이터가 0장일 때 원인 추적용)
         int droppedQuality = 0;
@@ -163,14 +172,13 @@ public class CandidateService {
             passed.add(new ScoredCandidate(dto, score));
         }
 
-        log.debug("candidates grid={} radius={} loaded={} droppedQuality={} droppedDistance={} droppedPhoto={} droppedClosed={} passed={}",
-                syncGridKey, radiusMeters, records.size(),
+        log.debug("candidates area={} loaded={} droppedQuality={} droppedDistance={} droppedPhoto={} droppedClosed={} passed={}",
+                areaKey, records.size(),
                 droppedQuality, droppedDistance, droppedPhoto, droppedClosed, passed.size());
 
         passed.sort(Comparator.comparingDouble(ScoredCandidate::score).reversed());
         List<CandidateItemDto> items = passed.stream()
                 .map(ScoredCandidate::dto)
-                .limit(25)
                 .toList();
 
         long elapsedMs = Duration.ofNanos(System.nanoTime() - startNanos).toMillis();
@@ -181,6 +189,8 @@ public class CandidateService {
                 cacheHit,
                 elapsedMs,
                 new CandidateResponse.QueryContext(lat, lng, radiusMeters, mood.getId()),
+                snapshot.depth(),
+                snapshot.remaining(),
                 items
         );
     }
@@ -190,24 +200,76 @@ public class CandidateService {
             double lng,
             int radiusMeters,
             FoodMood mood,
-            String syncGridKey,
-            GeoCalculator.BoundingBox box,
+            int depth,
+            String areaKey,
             Instant now
     ) {
-        boolean dbHitWithoutUpstream = true;
+        if (!googlePlacesClient.isConfigured()) {
+            List<CachedRestaurantRecord> seeds = readRecords(lat, lng, radiusMeters, mood, now);
+            return new CacheLoadResult(new CandidateSnapshot(seeds, 0, 0), true, true);
+        }
 
-        if (googlePlacesClient.isConfigured() && !isGridSynced(syncGridKey, now)) {
+        Supplier<SearchAreaPlanner.Progress> currentProgress =
+                () -> searchAreaPlanner.progressAt(lat, lng, radiusMeters, mood, now);
+        SearchAreaPlanner.Progress progress = currentProgress.get();
+        boolean dbHitWithoutUpstream = true;
+        UpstreamPlacesException firstSearchFailure = null;
+
+        if (!progress.firstSearchDone()) {
             // 같은 격자의 첫 조회가 겹치면 하나만 Google 을 호출하고 나머지는 저장된 결과를 읽는다
-            synchronized (syncLocks[Math.floorMod(syncGridKey.hashCode(), SYNC_LOCK_COUNT)]) {
-                if (!isGridSynced(syncGridKey, now)) {
+            synchronized (syncLock(areaKey)) {
+                progress = currentProgress.get();
+                if (!progress.firstSearchDone()) {
                     dbHitWithoutUpstream = false;
-                    syncFromUpstream(lat, lng, radiusMeters, mood, syncGridKey, now);
+                    try {
+                        collect(areaKey, searchAreaPlanner.firstSearchArea(lat, lng, radiusMeters), mood, now);
+                        progress = currentProgress.get();
+                    } catch (UpstreamPlacesException ex) {
+                        firstSearchFailure = ex;
+                    }
+                }
+            }
+        }
+        if (progress.remaining() > 0 && progress.depth() < depth) {
+            if (firstSearchFailure != null) {
+                // 방금 실패했으므로 구역까지 잇달아 호출하지 않고 더 불러오지 못했다고 알린다
+                throw firstSearchFailure;
+            }
+            // 구역은 위치가 다른 요청끼리도 함께 쓰므로 카테고리마다 하나씩 수집한다
+            synchronized (syncLock("tile:" + mood.getId())) {
+                progress = currentProgress.get();
+                if (progress.remaining() > 0 && progress.depth() < depth) {
+                    dbHitWithoutUpstream = false;
+                    SearchTile tile = progress.nextTile();
+                    collect(tile.key(mood.getId()), searchAreaPlanner.tileArea(tile), mood, now);
+                    progress = currentProgress.get();
                 }
             }
         }
 
+        List<CachedRestaurantRecord> records = readRecords(lat, lng, radiusMeters, mood, now);
+        if (firstSearchFailure != null) {
+            if (records.isEmpty()) {
+                throw firstSearchFailure;
+            }
+            log.warn("area={} 첫 조회 실패, 저장된 식당 {}곳으로 응답", areaKey, records.size());
+        }
+        CandidateSnapshot snapshot = new CandidateSnapshot(records, progress.depth(), progress.remaining());
+        return new CacheLoadResult(snapshot, dbHitWithoutUpstream, firstSearchFailure == null);
+    }
+
+    private Object syncLock(String key) {
+        return syncLocks[Math.floorMod(key.hashCode(), SYNC_LOCK_COUNT)];
+    }
+
+    private List<CachedRestaurantRecord> readRecords(
+            double lat, double lng, int radiusMeters, FoodMood mood, Instant now
+    ) {
+        GeoCalculator.BoundingBox box = geoCalculator.boundingBox(lat, lng, radiusMeters);
         List<RestaurantEntity> entities = (mood == FoodMood.ALL)
-                ? restaurantRepository.findWithinBoundingBox(box.minLat(), box.maxLat(), box.minLng(), box.maxLng())
+                ? restaurantRepository.findMealPlacesWithinBoundingBox(
+                        box.minLat(), box.maxLat(), box.minLng(), box.maxLng(), FoodMood.CAFE.getId()
+                )
                 : restaurantRepository.findWithinBoundingBoxAndCategory(
                         box.minLat(), box.maxLat(), box.minLng(), box.maxLng(), mood.getId()
                 );
@@ -233,31 +295,25 @@ public class CandidateService {
                 .filter(record -> isUsableAt(record, now))
                 .toList();
 
-        log.debug("loaded grid={} radius={} rows={} droppedStale={}",
-                syncGridKey, radiusMeters, entities.size(), entities.size() - snapshots.size());
+        log.debug("loaded mood={} radius={} rows={} droppedStale={}",
+                mood.getId(), radiusMeters, entities.size(), entities.size() - snapshots.size());
 
-        return new CacheLoadResult(snapshots, dbHitWithoutUpstream);
+        return snapshots;
     }
 
-    private boolean isGridSynced(String syncGridKey, Instant now) {
-        return syncedGridCellRepository.findById(syncGridKey)
-                .map(cell -> cell.isValidAt(now))
-                .orElse(false);
-    }
-
-    private void syncFromUpstream(
-            double lat, double lng, int radiusMeters, FoodMood mood, String syncGridKey, Instant now
-    ) {
-        int syncRadius = Math.max(radiusMeters, 1200);
-        GeoCalculator.BoundingBox syncBox = geoCalculator.boundingBox(lat, lng, syncRadius);
-        var upstreamPlaces = googlePlacesClient.fetchPlaces(lat, lng, syncRadius, mood, syncBox, now);
+    private void collect(String collectionKey, SearchAreaPlanner.SearchArea area, FoodMood mood, Instant now) {
+        var upstream = googlePlacesClient.fetchPlaces(
+                area.lat(), area.lng(), area.radiusMeters(), mood, area.box(), now
+        );
         Instant validUntil = syncValidUntil(now);
+        log.debug("collected key={} places={} truncated={}",
+                collectionKey, upstream.places().size(), upstream.truncated());
 
         // 카테고리가 다른 검색이 같은 식당을 동시에 새로 저장하면 기본 키가 충돌하므로 저장은 하나씩 한다
         synchronized (upsertLock) {
             transactionTemplate.executeWithoutResult(status -> {
-                upsertPlaces(upstreamPlaces, mood, now, validUntil);
-                markGridSynced(syncGridKey, now, validUntil);
+                upsertPlaces(upstream.places(), mood, now, validUntil);
+                markCollected(collectionKey, now, validUntil, upstream.truncated());
             });
         }
         gridCandidatesCache.invalidateAll();
@@ -322,10 +378,12 @@ public class CandidateService {
         }
     }
 
-    private void markGridSynced(String syncGridKey, Instant now, Instant expiresAt) {
-        syncedGridCellRepository.findById(syncGridKey).ifPresentOrElse(
-                cell -> cell.refresh(now, expiresAt),
-                () -> syncedGridCellRepository.save(new SyncedGridCellEntity(syncGridKey, now, expiresAt))
+    private void markCollected(String collectionKey, Instant now, Instant expiresAt, boolean truncated) {
+        syncedGridCellRepository.findById(collectionKey).ifPresentOrElse(
+                record -> record.refresh(now, expiresAt, truncated),
+                () -> syncedGridCellRepository.save(
+                        new SyncedGridCellEntity(collectionKey, now, expiresAt, truncated)
+                )
         );
     }
 
@@ -351,7 +409,7 @@ public class CandidateService {
         return base;
     }
 
-    private record CacheLoadResult(List<CachedRestaurantRecord> records, boolean dbHitWithoutUpstream) {
+    private record CacheLoadResult(CandidateSnapshot snapshot, boolean dbHitWithoutUpstream, boolean cacheable) {
     }
 
     private record ScoredCandidate(CandidateItemDto dto, double score) {

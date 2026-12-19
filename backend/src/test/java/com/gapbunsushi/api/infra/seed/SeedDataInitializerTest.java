@@ -5,12 +5,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gapbunsushi.api.domain.entity.RestaurantEntity;
 import com.gapbunsushi.api.domain.entity.SyncedGridCellEntity;
+import com.gapbunsushi.api.domain.model.FoodMood;
 import com.gapbunsushi.api.domain.repository.RestaurantRepository;
 import com.gapbunsushi.api.domain.repository.SyncedGridCellRepository;
+import com.gapbunsushi.api.domain.service.GeoCalculator;
 import com.gapbunsushi.api.domain.service.RestaurantJsonCodec;
 import java.time.Instant;
+import java.util.Arrays;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 
@@ -33,7 +38,7 @@ class SeedDataInitializerTest {
     void setUp() {
         liveInitializer = initializerWithKey("test-key");
         seedModeInitializer = initializerWithKey("");
-        syncedGridCellRepository.save(new SyncedGridCellEntity("35690:139701:ramen", SYNCED_AT, VALID_UNTIL));
+        syncedGridCellRepository.save(new SyncedGridCellEntity("35690:139701:ramen", SYNCED_AT, VALID_UNTIL, true));
     }
 
     @Test
@@ -77,6 +82,21 @@ class SeedDataInitializerTest {
 
         assertThat(restaurantRepository.findAll()).extracting(RestaurantEntity::getPlaceId)
                 .contains("ChIJ_seed_shinjuku_fuunji", "ChIJ_seed_shibuya_ichiran", "ChIJ_seed_tenjin_shinshin");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"35.6896, 139.7006", "33.5913, 130.3986"})
+    void mainHubOfEachCityHasASeedForEveryMood(double lat, double lng) {
+        seedModeInitializer.run(null);
+
+        var geo = new GeoCalculator();
+        assertThat(restaurantRepository.findAll())
+                .filteredOn(seed -> geo.distanceMeters(lat, lng, seed.getLat(), seed.getLng()) <= 800)
+                .extracting(RestaurantEntity::getCategory)
+                .containsAll(Arrays.stream(FoodMood.values())
+                        .filter(mood -> mood != FoodMood.ALL && mood != FoodMood.OTHER)
+                        .map(FoodMood::getId)
+                        .toList());
     }
 
     @Test

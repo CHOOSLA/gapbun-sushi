@@ -3,23 +3,29 @@ package com.gapbunsushi.api.infra.google;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItems;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.gapbunsushi.api.domain.model.DatedOpeningPeriod;
 import com.gapbunsushi.api.domain.model.FoodMood;
 import com.gapbunsushi.api.domain.service.GeoCalculator;
 import com.gapbunsushi.api.infra.google.GooglePlacesClient.NormalizedUpstreamPlace;
+import com.gapbunsushi.api.infra.google.GooglePlacesClient.UpstreamPlaces;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.client.ResponseActions;
@@ -34,13 +40,15 @@ class GooglePlacesClientTest {
     private static final Instant SATURDAY_IN_TOKYO = Instant.parse("2026-12-18T18:00:00Z");
 
     private MockRestServiceServer server;
+    private RestClient restClient;
     private GooglePlacesClient client;
 
     @BeforeEach
     void setUp() {
         RestClient.Builder builder = RestClient.builder().baseUrl(BASE);
         server = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
-        client = new GooglePlacesClient(builder.build(), "test-key", 2, Runnable::run);
+        restClient = builder.build();
+        client = clientWithTextPages(2);
     }
 
     @Test
@@ -60,7 +68,9 @@ class GooglePlacesClientTest {
     void nearbySearchExcludesNonFoodPrimaryTypesAndClassifiesByPrimaryType() {
         expectSearch("searchNearby", "ja").andRespond(json(NO_PLACES));
         expectSearch("searchNearby", "ko")
-                .andExpect(jsonPath("$.excludedPrimaryTypes[0]").value("hotel"))
+                .andExpect(jsonPath("$.includedTypes", hasItems("restaurant", "noodle_shop", "meal_takeaway")))
+                .andExpect(jsonPath("$.excludedPrimaryTypes", hasItems("hotel", "cafe", "coffee_shop")))
+                .andExpect(jsonPath("$.includedPrimaryTypes").doesNotExist())
                 .andRespond(withSuccess("""
                         {"places":[
                           {"id":"sushiro","displayName":{"text":"스시로 신주쿠 히가시구치점"},
@@ -94,11 +104,75 @@ class GooglePlacesClientTest {
 
     @Test
     void foodPlaceCheckFallsBackToSecondaryTypesWhenPrimaryTypeMissing() {
-        assertThat(GooglePlacesClient.isFoodPlace("hot_pot_restaurant", List.of())).isTrue();
-        assertThat(GooglePlacesClient.isFoodPlace("bar", List.of())).isTrue();
-        assertThat(GooglePlacesClient.isFoodPlace("shopping_mall", List.of("restaurant"))).isFalse();
-        assertThat(GooglePlacesClient.isFoodPlace(null, List.of("restaurant", "food"))).isTrue();
-        assertThat(GooglePlacesClient.isFoodPlace(null, List.of("point_of_interest"))).isFalse();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.ALL, "hot_pot_restaurant", List.of())).isTrue();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.ALL, "noodle_shop", List.of())).isTrue();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.ALL, "bar", List.of())).isTrue();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.ALL, "shopping_mall", List.of("restaurant"))).isFalse();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.ALL, null, List.of("restaurant", "food"))).isTrue();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.ALL, null, List.of("point_of_interest"))).isFalse();
+    }
+
+    @Test
+    void tellsWhenTheDailyQuotaResets() {
+        expectSearch("searchNearby", "ja").andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        expectSearch("searchNearby", "ko").andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        assertThatThrownBy(() -> fetch(FoodMood.ALL))
+                .isInstanceOf(UpstreamPlacesException.class)
+                .hasMessageContaining("한도")
+                .hasMessageContaining("17:00");
+
+        // 미국 서머타임 기간에는 한 시간 이르다
+        server.reset();
+        expectSearch("searchNearby", "ja").andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        expectSearch("searchNearby", "ko").andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        var box = new GeoCalculator().boundingBox(35.6896, 139.7006, 1200);
+        assertThatThrownBy(() -> client.fetchPlaces(
+                35.6896, 139.7006, 1200, FoodMood.ALL, box, Instant.parse("2026-07-01T03:00:00Z")
+        )).hasMessageContaining("16:00");
+    }
+
+    @Test
+    void cafesAreAcceptedOnlyByTheCafeSearch() {
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.CAFE, "coffee_shop", List.of())).isTrue();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.CAFE, "dessert_restaurant", List.of())).isTrue();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.CAFE, "ramen_restaurant", List.of("cafe"))).isFalse();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.ALL, "cafe", List.of("restaurant"))).isFalse();
+        assertThat(GooglePlacesClient.isFoodPlace(FoodMood.DONBURI, "dessert_restaurant", List.of())).isFalse();
+    }
+
+    @Test
+    void searchesByPrimaryTypeWhenTheMoodHasNoTextQuery() {
+        for (String language : List.of("ja", "ko")) {
+            expectSearch("searchNearby", language)
+                    .andExpect(jsonPath("$.includedPrimaryTypes", hasItems("japanese_curry_restaurant", "bistro")))
+                    .andExpect(jsonPath("$.includedTypes").doesNotExist())
+                    .andExpect(jsonPath("$.excludedPrimaryTypes").doesNotExist())
+                    .andRespond(json(NO_PLACES));
+        }
+
+        assertThat(fetch(FoodMood.WESTERN)).isEmpty();
+        server.verify();
+    }
+
+    @Test
+    void reportsANearbySearchAsTruncatedOnlyWhenItReturnsTheMaximum() {
+        assertThat(isNearbyTruncated(20)).isTrue();
+        server.reset();
+        assertThat(isNearbyTruncated(19)).isFalse();
+    }
+
+    @Test
+    void reportsATextSearchAsTruncatedWhenPagesAreLeft() {
+        GooglePlacesClient onePage = clientWithTextPages(1);
+        expectSearch("searchText", "ja").andRespond(json(NO_PLACES));
+        expectSearch("searchText", "ko")
+                .andRespond(json("{\"places\":[" + place("a", "") + "],\"nextPageToken\":\"ko-2\"}"));
+        assertThat(search(onePage, FoodMood.RAMEN).truncated()).isTrue();
+
+        server.reset();
+        expectSearch("searchText", "ja").andRespond(json(NO_PLACES));
+        expectSearch("searchText", "ko").andRespond(json("{\"places\":[" + place("a", "") + "]}"));
+        assertThat(search(onePage, FoodMood.RAMEN).truncated()).isFalse();
     }
 
     @Test
@@ -129,7 +203,10 @@ class GooglePlacesClientTest {
                 .andRespond(withServerError());
         expectSearch("searchText", "ja").andRespond(json(NO_PLACES));
 
-        assertThat(fetch(FoodMood.RAMEN)).extracting(NormalizedUpstreamPlace::placeId).containsExactly("a");
+        var found = search(client, FoodMood.RAMEN);
+
+        assertThat(found.places()).extracting(NormalizedUpstreamPlace::placeId).containsExactly("a");
+        assertThat(found.truncated()).isTrue();
         server.verify();
     }
 
@@ -241,9 +318,27 @@ class GooglePlacesClientTest {
         return withSuccess(body, MediaType.APPLICATION_JSON);
     }
 
+    private GooglePlacesClient clientWithTextPages(int maxPages) {
+        return new GooglePlacesClient(restClient, "test-key", maxPages, Runnable::run);
+    }
+
     private List<NormalizedUpstreamPlace> fetch(FoodMood mood) {
+        return search(client, mood).places();
+    }
+
+    private static UpstreamPlaces search(GooglePlacesClient searchingClient, FoodMood mood) {
         var box = new GeoCalculator().boundingBox(35.6896, 139.7006, 1200);
-        return client.fetchPlaces(35.6896, 139.7006, 1200, mood, box, SATURDAY_IN_TOKYO);
+        return searchingClient.fetchPlaces(35.6896, 139.7006, 1200, mood, box, SATURDAY_IN_TOKYO);
+    }
+
+    /** 식당이 아닌 장소도 결과 20칸을 차지하므로 걸러 내기 전의 수로 판단해야 한다. */
+    private boolean isNearbyTruncated(int returnedPlaces) {
+        String places = IntStream.range(0, returnedPlaces)
+                .mapToObj(i -> i == 0 ? "{\"id\":\"hall\",\"primaryType\":\"event_venue\"}" : place("p" + i, ""))
+                .collect(Collectors.joining(","));
+        expectSearch("searchNearby", "ja").andRespond(json(NO_PLACES));
+        expectSearch("searchNearby", "ko").andRespond(json("{\"places\":[" + places + "]}"));
+        return search(client, FoodMood.ALL).truncated();
     }
 
     private NormalizedUpstreamPlace fetchSingle(String extraFields) {

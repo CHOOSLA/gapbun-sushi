@@ -9,7 +9,7 @@
 
 ## 1. `GET /api/v1/candidates`
 
-지정 좌표, 도보 반경, 음식 카테고리에 대해 현재 일본 시각(`Asia/Tokyo`) 기준 영업 중(`isOpenNow=true`), 반경 이내, 품질 기준 통과, 사진 보유 조건을 모두 만족하는 식당 카드 목록을 반환한다.
+지정 좌표, 도보 반경, 음식 카테고리에 대해 현재 일본 시각(`Asia/Tokyo`) 기준 영업 중(`isOpenNow=true`), 반경 이내, 품질 기준 통과, 사진 보유 조건을 모두 만족하는 식당 카드 목록을 반환한다. 저장된 식당 가운데 조건을 통과하는 곳은 개수 제한 없이 모두 반환한다.
 
 ### Query Parameters
 
@@ -18,21 +18,25 @@
 | `lat` | `double` | Yes | `-90.0 <= lat <= 90.0` | 기준 위도 |
 | `lng` | `double` | Yes | `-180.0 <= lng <= 180.0` | 기준 경도 |
 | `radius` | `int` | No | `400 \| 800 \| 1200` (기본 `800`) | 도보 탐색 반경(m) |
-| `mood` | `string` | No | `all \| ramen \| sushi \| tonkatsu \| yakiniku \| donburi \| izakaya` (기본 `all`) | 음식 카테고리 |
-| `relaxQuality` | `boolean` | No | `false` (기본) | 후보 부족 시 리뷰 수와 평점 하한 완화 여부 (`3.8/30건` -> `3.6/10건`) |
+| `mood` | `string` | No | `all \| ramen \| sushi \| tonkatsu \| yakiniku \| donburi \| izakaya \| hotpot \| western \| asian \| cafe` (기본 `all`) | 음식 카테고리 |
+| `relaxQuality` | `boolean` | No | `false` (기본) | 덱을 다 본 뒤 평점과 리뷰 수 하한 완화 여부 (`3.8/30건` -> `3.0/5건`) |
+| `depth` | `int` | No | `0` 이상 (기본 `0`) | 반경 안에서 이어서 조회한 구역이 이 값보다 적으면 다음 구역 하나를 더 수집한다. 이전 응답의 `depth + 1`을 보낸다 |
 
 ### Backend Execution Pipeline (Read-Through)
 
-1. `gridKey = round3(lat) + ":" + round3(lng) + ":" + mood` 계산.
+1. `gridKey = round3(lat) + ":" + round3(lng) + ":" + mood + ":" + radius` 계산.
 2. **Tier 1 (Caffeine `gridCandidatesCache`) 히트 시**:
    - DB 조회 및 외부 API 호출 0회.
    - 메모리 스냅샷에 대해 `TokyoOpeningHoursEvaluator`로 요청 시점 실시간 영업 중 여부와 마감 40분 전 배지를 재계산한다.
 3. **Tier 2 (PostgreSQL) 및 Tier 3 (Google Places API v1) 조회**:
    - `GOOGLE_PLACES_API_KEY`가 설정되어 있고 `synced_grid_cells`에 유효 기록이 없을 때만 외부 API를 호출해 DB에 Upsert한다.
    - 같은 격자와 카테고리의 첫 조회가 동시에 들어오면 한 요청만 외부 API를 호출하고, 나머지는 저장이 끝나기를 기다렸다가 DB에서 읽는다.
+   - `depth`가 수집된 구역 수보다 크고 남은 구역이 있으면 가장 가까운 구역 하나를 수집한다(`data-model.md` Section 1.5). 요청 하나가 수집하는 구역은 최대 하나이고, 같은 `depth`를 다시 보내면 추가로 호출하지 않으므로 응답을 받지 못한 요청을 그대로 재시도할 수 있다.
+   - 수집 한 번에 외부 검색을 2회 호출한다(한국어 전체 필드, 일본어 이름).
+   - 첫 조회가 실패해도 반경 안에 저장된 식당이 있으면 그 식당으로 응답하고 캐시에는 싣지 않는다.
    - 실데이터 모드에서는 영업 정보 기한(`hours_valid_until`)이 지난 식당을 제외한다.
    - 키 미설정 로컬 환경(`dataMode=mock`)에서는 내장된 도쿄와 후쿠오카 거점 시드 데이터를 기반으로 응답한다.
-4. `mood`를 지정하면 모든 카드의 `category`는 요청한 카테고리이고, `all`이면 각 식당의 대표 카테고리다.
+4. `mood`를 지정하면 모든 카드의 `category`는 요청한 카테고리이고, `all`이면 각 식당의 대표 카테고리다. `all`은 카페와 디저트 가게(`cafe`)를 포함하지 않는다.
 
 ### Response `200 OK` (`application/json`)
 
@@ -47,6 +51,8 @@
     "radius": 800,
     "mood": "ramen"
   },
+  "depth": 1,
+  "remaining": 14,
   "candidates": [
     {
       "id": "ChIJ...",
@@ -74,10 +80,13 @@
 }
 ```
 
+- `depth`: 반경 안의 구역 가운데 이어서 조회한 수
+- `remaining`: 반경 안의 구역 가운데 아직 조회하지 않은 수. `0`이면 더 찾을 식당이 없다. 시드 모드(`dataMode=mock`)에서는 항상 `0`이다
+
 ### Error Responses
 
-- `400 Bad Request`: 유효하지 않은 좌표, 반경, 카테고리 파라미터 (`{ "code": "INVALID_PARAMS", "message": "..." }`)
-- `502 Bad Gateway`: 캐시 미스 상태에서 상위 Google Places API 호출 실패 (`{ "code": "UPSTREAM_ERROR", "message": "주변 식당 정보를 불러오지 못했습니다." }`)
+- `400 Bad Request`: 유효하지 않은 좌표, 반경, 카테고리, `depth` 파라미터 (`{ "code": "INVALID_PARAMS", "message": "..." }`)
+- `502 Bad Gateway`: 저장된 식당이 없는 첫 조회나 구역을 이어서 수집하는 조회에서 상위 Google Places API 호출 실패 (`{ "code": "UPSTREAM_ERROR", "message": "주변 식당 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }`). 할당량을 넘긴 경우(Google 429)에는 `message`에 하루 한도가 초기화되는 일본 시각을 담는다
 
 ---
 

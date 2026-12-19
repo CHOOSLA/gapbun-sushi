@@ -12,12 +12,14 @@ public interface RestaurantRepository extends JpaRepository<RestaurantEntity, St
             SELECT r FROM RestaurantEntity r
             WHERE r.lat BETWEEN :minLat AND :maxLat
               AND r.lng BETWEEN :minLng AND :maxLng
+              AND r.category <> :cafeCategory
             """)
-    List<RestaurantEntity> findWithinBoundingBox(
+    List<RestaurantEntity> findMealPlacesWithinBoundingBox(
             @Param("minLat") double minLat,
             @Param("maxLat") double maxLat,
             @Param("minLng") double minLng,
-            @Param("maxLng") double maxLng
+            @Param("maxLng") double maxLng,
+            @Param("cafeCategory") String cafeCategory
     );
 
     @Query("""

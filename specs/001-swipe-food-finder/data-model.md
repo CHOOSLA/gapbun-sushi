@@ -14,7 +14,7 @@
 | `place_id` (PK) | `VARCHAR(128)` | No | Google Place ID (`ChIJ...`) |
 | `name_ko` | `VARCHAR(200)` | No | 한국어 또는 표시용 상호명 |
 | `name_local` | `VARCHAR(200)` | No | 일본어 현지 원본 상호명 (확정 화면 병기용, FR-012). 일본어 이름을 받지 못하면 `name_ko`와 같다 |
-| `category` | `VARCHAR(32)` | No | 대표 카테고리 (`ramen`, `sushi`, `tonkatsu`, `yakiniku`, `donburi`, `izakaya`, `other`). 대표 타입, 이름, 검색 카테고리, 보조 타입 순으로 정하며 `all` 덱의 라벨로 쓴다 |
+| `category` | `VARCHAR(32)` | No | 대표 카테고리 (`ramen`, `sushi`, `tonkatsu`, `yakiniku`, `donburi`, `izakaya`, `hotpot`, `western`, `asian`, `cafe`, `other`). 대표 타입, 이름, 검색 카테고리, 보조 타입 순으로 정하며 `all` 덱의 라벨로 쓴다 |
 | `lat` | `DOUBLE PRECISION` | No | 위도 (`idx_restaurants_lat_lng` 복합 인덱스) |
 | `lng` | `DOUBLE PRECISION` | No | 경도 (`idx_restaurants_lat_lng` 복합 인덱스) |
 | `rating` | `DOUBLE PRECISION` | No | 평점 (`0.0 ~ 5.0`) |
@@ -37,13 +37,14 @@
 
 ### 1.2 `synced_grid_cells` Table (`SyncedGridCellEntity`)
 
-특정 좌표 격자(소수점 3자리 그리드, 약 100~110m 단위)와 장르 조합이 이미 DB에 수집되었는지 추적하여 중복 외부 API 호출을 차단하는 Read-Through 메타 테이블이다.
+어디를 이미 수집했는지 기록해 중복 외부 API 호출을 차단하는 Read-Through 메타 테이블이다. 한 행은 기준 위치와 도보 반경의 첫 조회(소수점 3자리 격자, 약 110m 단위) 또는 이어서 조회한 구역(Section 1.5) 하나다.
 
 | Column | PostgreSQL Type | Nullable | Description |
 |--------|-----------------|----------|-------------|
-| `grid_key` (PK) | `VARCHAR(96)` | No | `{latE3}:{lngE3}:{mood}` (예: `35690:139701:ramen`) |
+| `grid_key` (PK) | `VARCHAR(96)` | No | 첫 조회는 `{latE3}:{lngE3}:{mood}:{radius}` (예: `35690:139701:ramen:800`), 이어서 조회한 구역은 `tile:{level}:{row}:{col}:{mood}` (예: `tile:1:8397:32599:all`) |
 | `synced_at` | `TIMESTAMPTZ` | No | 마지막 외부 수집 시각 |
 | `expires_at` | `TIMESTAMPTZ` | No | 캐시 갱신 만료 시각. 수집일을 포함한 7일이 끝나는 도쿄 자정이며(`app.places.grid-ttl-days`가 더 짧으면 그 시각), 함께 수집한 식당의 `hours_valid_until`과 같다 |
+| `truncated` | `BOOLEAN` | Yes | 외부 검색이 결과를 다 돌려주지 못했으면 `true`. `false`면 그 범위에는 더 찾을 식당이 없다. 이 컬럼이 없던 버전의 행은 `null`이며 `true`로 본다 |
 
 ---
 
@@ -51,7 +52,7 @@
 
 1. **`gridCandidatesCache`**:
    - Key: `{latE3}:{lngE3}:{mood}:{radius}`
-   - Value: 역직렬화가 완료된 불변 `List<CachedRestaurantRecord>`
+   - Value: `CandidateSnapshot`(역직렬화가 완료된 불변 `List<CachedRestaurantRecord>`, `depth`, `remaining`)
    - TTL: `5분` (최대 2,000 엔트리) - DB 커넥션 획득과 JSON 재파싱을 모두 생략하는 핫 캐시. 응답 직전 `TokyoOpeningHoursEvaluator`로 요청 시점의 마감 임박 및 브레이크 타임 진입 여부를 재평가한다.
 2. **`photoUriCache`**:
    - Key: `{photoRef}:{maxWidthPx}`
@@ -69,7 +70,26 @@
 | `place_id` (PK, FK) | `VARCHAR(128)` | No | `restaurants.place_id` |
 | `mood` (PK) | `VARCHAR(32)` | No | 이 식당을 돌려준 검색 카테고리 (`all` 제외) |
 
-카테고리 조회는 `restaurants.category`가 같거나 이 테이블에 기록된 식당을 모두 포함한다.
+카테고리 조회는 `restaurants.category`가 같거나 이 테이블에 기록된 식당을 모두 포함한다. `all` 조회는 `category`가 `cafe`인 곳을 제외한 모든 식당을 포함한다.
+
+---
+
+### 1.5 수집 구역 (`SearchTile`, `SearchAreaPlanner`)
+
+외부 검색은 한 번에 20곳까지만 돌려주므로 도보 반경을 사각 구역으로 나눠 가까운 곳부터 하나씩 수집한다. 구역은 위경도에 고정되어 있어 기준 위치가 조금 달라도 같은 구역을 다시 수집하지 않는다.
+
+| `level` | 한 변 (위경도) | 텐진 기준 크기 | 쓰임 |
+|---|---|---|---|
+| 0 | `0.008` | 약 890m x 740m | 카테고리 조회의 시작 크기 |
+| 1 | `0.004` | 약 450m x 370m | `all` 조회의 시작 크기 |
+| 2, 3 | `0.002`, `0.001` | 약 220m x 190m, 110m x 90m | 식당이 몰린 곳을 나눈 크기 |
+| 4 | `0.0005` | 약 56m x 46m | 가장 작은 크기 |
+
+1. 첫 조회는 기준 위치가 속한 격자의 중심에서 도보 반경보다 80m 넓게 최대 20곳을 받는다. 같은 격자 어디에서 요청해도 도보 반경이 그 원에 들어가므로 같은 기록을 쓰고, 같은 자리에서 더 넓은 반경으로 조회한 기록도 쓴다.
+2. 첫 조회가 범위 안의 식당을 다 받았으면(`truncated = false`) 구역을 나누지 않는다.
+3. 아니면 반경에 걸치는 구역 가운데 수집하지 않은 구역을 고른다. 순서는 `기준 위치에서 구역 중심까지의 거리 + level x 400m`가 작은 것부터다.
+4. 구역의 결과가 잘렸으면 그 구역을 넷으로 나눠 각각을 새 구역으로 본다. `level` 4는 더 나누지 않는다.
+5. 조회 응답의 `depth`는 반경에 걸치는 구역 가운데 수집한 수이고, `remaining`은 남은 수다. 잘린 구역을 나누면 `remaining`이 늘어난다.
 
 ---
 
@@ -105,14 +125,14 @@ Spring Boot가 응답하고 Vite 프론트엔드가 Zod로 검증해 렌더링�
 | `id` | `string` | Yes | Google Place ID (`ChIJ...`) |
 | `name` | `string` | Yes | 표시용 상호명 (한국어 우선) |
 | `localName` | `string` | Yes | 현지 일본어 원본 상호명 |
-| `category` | `FoodMoodId` | Yes | `ramen \| sushi \| tonkatsu \| yakiniku \| donburi \| izakaya \| other`. 카테고리를 지정한 조회는 요청한 값, `all` 조회는 식당의 대표 카테고리 |
+| `category` | `FoodMoodId` | Yes | `ramen \| sushi \| tonkatsu \| yakiniku \| donburi \| izakaya \| hotpot \| western \| asian \| cafe \| other`. 카테고리를 지정한 조회는 요청한 값, `all` 조회는 식당의 대표 카테고리 |
 | `categoryLabel` | `string` | Yes | 이모지와 중간점이 없는 한국어 태그 (`라멘/면`, `스시/해산물` 등) |
 | `location` | `{ lat: number; lng: number }` | Yes | 식당 위도 및 경도 |
 | `distanceMeters` | `number` | Yes | 요청 좌표 기준 정밀 Haversine 거리 (`1 <= distanceMeters <= radius`) |
 | `walkingMinutes` | `number` | Yes | `Math.max(1, Math.ceil(distanceMeters / 68))` (도심 보행 환산 분) |
 | `photos` | `string[]` | Yes | `/api/v1/photos?ref=...&w=720` 배열 (1~3개 필수, 0개는 서버에서 제외) |
-| `rating` | `number` | Yes | 기본 `>= 3.8` (`relaxQuality=true` 시 `>= 3.6`) |
-| `userRatingCount` | `number` | Yes | 기본 `>= 30` (`relaxQuality=true` 시 `>= 10`) |
+| `rating` | `number` | Yes | 기본 `>= 3.8` (`relaxQuality=true` 시 `>= 3.0`) |
+| `userRatingCount` | `number` | Yes | 기본 `>= 30` (`relaxQuality=true` 시 `>= 5`) |
 | `priceLabel` | `string \| null` | No | 가격대 요약 |
 | `isOpenNow` | `true` | Yes | 항상 `true` |
 | `closesAtIso` | `string \| null` | No | 현재 영업 구간 종료 시각 (ISO-8601) |
@@ -125,19 +145,23 @@ Spring Boot가 응답하고 Vite 프론트엔드가 Zod로 검증해 렌더링�
 
 ## 4. FoodMood, WalkingRadius & Hub Presets
 
-### 4.1 `FoodMood` (7종, 텍스트 전용)
+### 4.1 `FoodMood` (11종, 텍스트 전용)
 
 | `FoodMoodId` | UI Chip Label | Upstream Query Strategy |
 |--------------|---------------|-------------------------|
-| `all` | `전체` | `searchNearby` (`restaurant`, `ramen_restaurant`, `sushi_restaurant`, `japanese_restaurant`, `barbecue_restaurant`, `seafood_restaurant`) |
+| `all` | `전체` | `searchNearby`, `includedTypes`에 `restaurant`와, `restaurant` 없이 세부 타입만 붙은 곳을 위한 식사 타입 44개(`japanese_restaurant`, `noodle_shop`, `thai_restaurant`, `meal_takeaway` 등). 요청당 상한은 50개다. 호텔, 상점, 카페 계열은 `excludedPrimaryTypes`로 제외 |
 | `ramen` | `라멘/면` | `searchText` (`"ラーメン つけ麺 うどん そば"`) |
 | `sushi` | `스시/해산물` | `searchText` (`"寿司 海鮮丼 刺身"`) |
 | `tonkatsu` | `돈카츠/튀김` | `searchText` (`"とんかつ 天ぷら 串カツ"`) |
 | `yakiniku` | `야키니쿠/육류` | `searchText` (`"焼肉 ステーキ 鉄板焼き すき焼き"`) |
 | `donburi` | `덮밥/정식` | `searchText` (`"定食 丼 カレー 洋食"`) |
 | `izakaya` | `이자카야` | `searchText` (`"居酒屋 焼き鳥 もつ焼き"`) |
+| `hotpot` | `전골/나베` | `searchText` (`"もつ鍋 水炊き しゃぶしゃぶ すき焼き"`) |
+| `western` | `카레/양식` | `searchNearby`, `includedPrimaryTypes`에 `japanese_curry_restaurant`, `western_restaurant`, `italian_restaurant`, `hamburger_restaurant` 등 |
+| `asian` | `중식/아시아` | `searchNearby`, `includedPrimaryTypes`에 `chinese_restaurant`, `korean_restaurant`, `thai_restaurant`, `indian_restaurant` 등 |
+| `cafe` | `카페/디저트` | `searchNearby`, `includedPrimaryTypes`에 `cafe`, `coffee_shop`, `bakery`, `dessert_shop` 등 |
 
-`searchText`는 영업 여부와 관계없이 최대 2쪽(40곳)까지 수집한다. 영업 여부는 요청 시점에 로컬에서 판별하므로 수집할 때 닫혀 있던 식당도 문을 여는 시각부터 노출된다. 모든 검색은 전체 필드를 받는 `languageCode: ko` 요청과 이름만 받는 `languageCode: ja` 요청을 동시에 보낸다.
+Google 장소 타입만으로 구분되는 카테고리는 타입으로, 메뉴 이름이 필요한 카테고리는 일본어 문구로 검색한다. 어느 쪽이든 영업 여부와 관계없이 한 번에 20곳을 수집한다. 영업 여부는 요청 시점에 로컬에서 판별하므로 수집할 때 닫혀 있던 식당도 문을 여는 시각부터 노출된다. 모든 검색은 전체 필드를 받는 `languageCode: ko` 요청과 이름만 받는 `languageCode: ja` 요청을 동시에 보낸다.
 
 ### 4.2 `WalkingRadiusStep` (3단계)
 - `walk5`: `400m` (`도보 5분`)
@@ -178,8 +202,10 @@ GPS 좌표가 아래 범위 안이면 그 좌표로 바로 조회하고, 밖이�
 
 - **Phases**: `locating` -> (`preset_required` | `loading_deck`) -> (`swiping` | `empty_deck` | `error`) -> `matched`
 - **State Fields (`SwipeSessionState`)**:
-  - `phase`, `context`, `deck`, `passedStack`, `dismissedIds`, `selectedCandidate`, `dataMode`
+  - `phase`, `context`, `deck`, `passedStack`, `dismissedIds`, `selectedCandidate`, `dataMode`, `depth`, `remaining`, `isCollecting`, `canAutoCollect`, `collectError`
 - **Transitions**:
   - `Swipe Left / 패스`: `deck[0]`을 `passedStack` 및 `dismissedIds`로 이동하고 다음 카드를 활성화한다.
   - `되돌리기 (Undo)`: `passedStack.pop()`을 `deck` 선두로 복원한다.
   - `Swipe Right / 선택`: `selectedCandidate = deck[0]`을 확정하고 요약 모달(`도보 길찾기 시작`)을 노출한다.
+  - `이어서 조회 (collectMore)`: 덱을 받거나 카드를 넘긴 뒤 `deck`이 3장 이하이고 `remaining`이 있으면 `depth + 1`로 한 번 조회해, 덱과 `dismissedIds`에 없는 식당만 `deck` 뒤에 붙인다. 한 번에 하나만 실행한다. 새 식당이 없거나 실패하면 `canAutoCollect`를 끄고 사용자가 직접 요청할 때까지 멈추며, 실패한 이유는 `collectError`에 남긴다.
+  - `반경 넓히기`, `품질 기준 낮추기`: `passedStack`과 `dismissedIds`를 유지한 채 덱을 다시 받는다. 위치나 카테고리를 바꾸거나 반경을 좁히면 비운다.

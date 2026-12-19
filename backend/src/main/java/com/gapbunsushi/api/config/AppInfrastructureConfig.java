@@ -1,12 +1,11 @@
 package com.gapbunsushi.api.config;
 
-import com.gapbunsushi.api.domain.model.CachedRestaurantRecord;
+import com.gapbunsushi.api.domain.model.CandidateSnapshot;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,7 +23,7 @@ public class AppInfrastructureConfig {
     }
 
     @Bean
-    public Cache<String, List<CachedRestaurantRecord>> gridCandidatesCache(
+    public Cache<String, CandidateSnapshot> gridCandidatesCache(
             @Value("${app.places.candidate-cache-ttl-minutes:5}") long ttlMinutes
     ) {
         return Caffeine.newBuilder()

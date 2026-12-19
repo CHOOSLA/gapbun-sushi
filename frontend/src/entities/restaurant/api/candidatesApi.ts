@@ -18,6 +18,8 @@ export interface FetchCandidatesParams {
   radiusStep: WalkingRadiusStep;
   mood: SelectableMoodId;
   relaxQuality?: boolean;
+  /** 반경 안에서 이어서 조회한 구역이 이 값보다 적으면 서버가 다음 구역 하나를 더 수집한다 */
+  depth?: number;
   signal?: AbortSignal;
 }
 
@@ -31,6 +33,7 @@ export async function fetchCandidates(
     radius: String(radiusMeters),
     mood: params.mood,
     relaxQuality: String(Boolean(params.relaxQuality)),
+    depth: String(params.depth ?? 0),
   });
 
   const res = await fetch(`${API_BASE}/api/v1/candidates?${search.toString()}`, {

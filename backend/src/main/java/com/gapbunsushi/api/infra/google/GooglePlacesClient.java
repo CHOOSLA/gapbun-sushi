@@ -9,6 +9,8 @@ import com.gapbunsushi.api.domain.service.TokyoOpeningHoursEvaluator;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -17,12 +19,14 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -51,15 +55,23 @@ public class GooglePlacesClient {
 
     private static final RawOpeningHours CLOSED_HOURS = new RawOpeningHours(false, null, List.of());
 
-    // includedTypes 는 보조 타입까지 맞춰 보므로, 식당가를 품은 호텔, 백화점, 관광지가 결과 20칸을 차지한다.
+    private static final int MAX_NEARBY_RESULTS = 20;
+    /** Google 의 하루 할당량은 미국 태평양 시간 자정에 초기화된다. */
+    private static final ZoneId QUOTA_ZONE = ZoneId.of("America/Los_Angeles");
+
+    // 전체 검색의 includedTypes 는 보조 타입까지 맞춰 보므로, 식당가를 품은 호텔, 백화점, 관광지와 카페가 결과 20칸을 차지한다.
     // 요청 단계에서 대표 타입으로 한 번 빼고, 응답 단계에서 대표 타입이 식당인지 다시 본다.
-    private static final List<String> EXCLUDED_PRIMARY_TYPES = List.of(
-            "hotel", "lodging", "tourist_attraction", "shopping_mall",
-            "department_store", "movie_theater", "train_station", "store"
-    );
+    private static final List<String> EXCLUDED_PRIMARY_TYPES = Stream.concat(
+            Stream.of(
+                    "hotel", "lodging", "tourist_attraction", "shopping_mall", "department_store",
+                    "movie_theater", "train_station", "store", "convenience_store", "supermarket"
+            ),
+            FoodMood.CAFE.getPlaceTypes().stream()
+    ).toList();
     private static final Set<String> FOOD_PRIMARY_TYPES = Set.of(
-            "restaurant", "food_court", "diner", "steak_house", "bar", "pub",
-            "bar_and_grill", "wine_bar", "meal_takeaway"
+            "restaurant", "food_court", "cafeteria", "diner", "bistro", "deli", "steak_house", "noodle_shop",
+            "sandwich_shop", "salad_shop", "kebab_shop", "hot_dog_stand", "meal_takeaway",
+            "bar", "pub", "bar_and_grill", "wine_bar", "gastropub", "brewpub", "irish_pub", "beer_garden"
     );
 
     private final RestClient restClient;
@@ -70,7 +82,7 @@ public class GooglePlacesClient {
     public GooglePlacesClient(
             RestClient googlePlacesRestClient,
             @Value("${app.places.api-key:}") String apiKey,
-            @Value("${app.places.text-search-max-pages:2}") int textSearchMaxPages,
+            @Value("${app.places.text-search-max-pages:1}") int textSearchMaxPages,
             @Qualifier("applicationTaskExecutor") Executor executor
     ) {
         this.restClient = googlePlacesRestClient;
@@ -105,7 +117,14 @@ public class GooglePlacesClient {
     ) {
     }
 
-    public List<NormalizedUpstreamPlace> fetchPlaces(
+    /** truncated 는 Google 이 결과를 다 돌려주지 못해 같은 범위에 식당이 더 있을 수 있다는 뜻이다. */
+    public record UpstreamPlaces(List<NormalizedUpstreamPlace> places, boolean truncated) {
+    }
+
+    private record RawPlaces(List<RawPlace> places, boolean truncated) {
+    }
+
+    public UpstreamPlaces fetchPlaces(
             double centerLat,
             double centerLng,
             int radiusMeters,
@@ -114,32 +133,43 @@ public class GooglePlacesClient {
             Instant now
     ) {
         if (!isConfigured()) {
-            return List.of();
+            return new UpstreamPlaces(List.of(), false);
         }
-        BiFunction<String, String, List<RawPlace>> search = (mood == FoodMood.ALL)
+        BiFunction<String, String, RawPlaces> search = (mood.getTextQueryJa() == null)
                 ? (language, fields) -> searchNearby(centerLat, centerLng, radiusMeters, mood, language, fields)
                 : (language, fields) -> searchText(mood, boundingBox, language, fields);
 
         // Place 리소스에는 현지어 상호명 필드가 없어 같은 검색을 일본어로 한 번 더 보낸다
         CompletableFuture<Map<String, String>> japaneseNames =
                 CompletableFuture.supplyAsync(() -> fetchJapaneseNames(search), executor);
-        List<RawPlace> rawPlaces;
+        RawPlaces rawPlaces;
         try {
             rawPlaces = search.apply("ko", PLACES_FIELD_MASK);
         } catch (RestClientException ex) {
-            throw new UpstreamPlacesException("주변 식당 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", ex);
+            log.warn("{} 검색 실패: {}", mood.getId(), ex.getMessage());
+            throw new UpstreamPlacesException(failureMessage(ex, now), ex);
         }
 
         Map<String, String> localNames = japaneseNames.join();
         LocalDate today = LocalDate.ofInstant(now, TokyoOpeningHoursEvaluator.TOKYO_ZONE);
         List<NormalizedUpstreamPlace> result = new ArrayList<>();
-        for (RawPlace place : rawPlaces) {
+        for (RawPlace place : rawPlaces.places()) {
             NormalizedUpstreamPlace mapped = mapPlace(place, mood, localNames, today);
             if (mapped != null) {
                 result.add(mapped);
             }
         }
-        return result;
+        return new UpstreamPlaces(result, rawPlaces.truncated());
+    }
+
+    private static String failureMessage(RestClientException ex, Instant now) {
+        if (ex instanceof HttpClientErrorException.TooManyRequests) {
+            LocalTime resetsAt = now.atZone(QUOTA_ZONE).toLocalDate().plusDays(1).atStartOfDay(QUOTA_ZONE)
+                    .withZoneSameInstant(TokyoOpeningHoursEvaluator.TOKYO_ZONE)
+                    .toLocalTime();
+            return "Google 장소 검색 한도를 모두 사용했습니다. 하루 한도는 " + resetsAt + "에 초기화됩니다.";
+        }
+        return "주변 식당 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
     }
 
     public String resolvePhotoUri(String photoRef, int maxWidthPx) {
@@ -169,10 +199,10 @@ public class GooglePlacesClient {
     }
 
     /** 이름은 부가 정보이므로 실패해도 식당 목록은 그대로 돌려준다. */
-    private Map<String, String> fetchJapaneseNames(BiFunction<String, String, List<RawPlace>> search) {
+    private Map<String, String> fetchJapaneseNames(BiFunction<String, String, RawPlaces> search) {
         Map<String, String> names = new HashMap<>();
         try {
-            for (RawPlace place : search.apply("ja", NAMES_FIELD_MASK)) {
+            for (RawPlace place : search.apply("ja", NAMES_FIELD_MASK).places()) {
                 String name = place.displayName() != null ? place.displayName().text() : null;
                 if (place.id() != null && name != null && !name.isBlank()) {
                     names.put(place.id(), name);
@@ -184,13 +214,11 @@ public class GooglePlacesClient {
         return names;
     }
 
-    private List<RawPlace> searchNearby(
+    private RawPlaces searchNearby(
             double lat, double lng, int radiusMeters, FoodMood mood, String languageCode, String fieldMask
     ) {
-        PlacesSearchResponse response = postSearch("/places:searchNearby", fieldMask, Map.of(
-                "includedTypes", mood.getIncludedTypes(),
-                "excludedPrimaryTypes", EXCLUDED_PRIMARY_TYPES,
-                "maxResultCount", 20,
+        Map<String, Object> body = new HashMap<>(Map.of(
+                "maxResultCount", MAX_NEARBY_RESULTS,
                 "languageCode", languageCode,
                 "regionCode", "JP",
                 "locationRestriction", Map.of(
@@ -200,14 +228,21 @@ public class GooglePlacesClient {
                         )
                 )
         ));
-        return placesOf(response);
+        if (mood == FoodMood.ALL) {
+            body.put("includedTypes", mood.getPlaceTypes());
+            body.put("excludedPrimaryTypes", EXCLUDED_PRIMARY_TYPES);
+        } else {
+            body.put("includedPrimaryTypes", mood.getPlaceTypes());
+        }
+        List<RawPlace> places = placesOf(postSearch("/places:searchNearby", fieldMask, body));
+        return new RawPlaces(places, places.size() >= MAX_NEARBY_RESULTS);
     }
 
     /**
      * 결과를 며칠 동안 재사용하므로 openNow 조건을 걸지 않는다.
      * 걸면 수집할 때 닫혀 있던 식당이 문을 연 뒤에도 나오지 않는다.
      */
-    private List<RawPlace> searchText(
+    private RawPlaces searchText(
             FoodMood mood, GeoCalculator.BoundingBox box, String languageCode, String fieldMask
     ) {
         Map<String, Object> body = new HashMap<>(Map.of(
@@ -236,11 +271,11 @@ public class GooglePlacesClient {
             }
             places.addAll(placesOf(response));
             if (response == null || response.nextPageToken() == null || response.nextPageToken().isBlank()) {
-                break;
+                return new RawPlaces(places, false);
             }
             body.put("pageToken", response.nextPageToken());
         }
-        return places;
+        return new RawPlaces(places, true);
     }
 
     private PlacesSearchResponse postSearch(String path, String fieldMask, Map<String, Object> body) {
@@ -264,7 +299,7 @@ public class GooglePlacesClient {
         if (p == null || p.id() == null || p.location() == null) {
             return null;
         }
-        if (!isFoodPlace(p.primaryType(), p.types())) {
+        if (!isFoodPlace(requestedMood, p.primaryType(), p.types())) {
             return null;
         }
         if (p.photos() == null || p.photos().isEmpty()) {
@@ -311,7 +346,12 @@ public class GooglePlacesClient {
         );
     }
 
-    static boolean isFoodPlace(String primaryType, List<String> types) {
+    /** 카페와 디저트 가게는 카페 검색에서만 받는다. 다른 검색에 섞이면 식사할 곳을 고르는 덱에 들어간다. */
+    static boolean isFoodPlace(FoodMood requestedMood, String primaryType, List<String> types) {
+        boolean isCafe = primaryType != null && FoodMood.CAFE.getPlaceTypes().contains(primaryType);
+        if (requestedMood == FoodMood.CAFE || isCafe) {
+            return requestedMood == FoodMood.CAFE && isCafe;
+        }
         if (primaryType == null || primaryType.isBlank()) {
             // 대표 타입이 비어 오는 곳은 보조 타입에 restaurant 가 있으면 살린다
             return types != null && types.contains("restaurant");

@@ -20,7 +20,7 @@
 **Storage**: PostgreSQL 16 (`docker-compose.yml` 제공 - `restaurants`, `restaurant_moods`, `synced_grid_cells` 테이블 및 `(lat, lng)` 복합 B-Tree 바운딩 박스 인덱스) + Caffeine 인메모리 불변 스냅샷 캐시  
 
 **Testing**:
-- **Backend**: JUnit 5 + AssertJ + Spring MockMvc (`TokyoOpeningHoursEvaluatorTest`, `GeoCalculatorTest`, `FoodMoodTest`, `CandidateServiceTest`, `GooglePlacesClientTest`, `SeedDataInitializerTest`, `TestKeyIsolationTest`, `CandidateControllerTest`, `PresetControllerTest`, `PhotoProxyControllerTest`). 모든 백엔드 테스트는 `src/test/resources/config/application.yml`로 API 키를 비운 채 실행한다
+- **Backend**: JUnit 5 + AssertJ + Spring MockMvc (`TokyoOpeningHoursEvaluatorTest`, `GeoCalculatorTest`, `FoodMoodTest`, `SearchAreaPlannerTest`, `CandidateServiceTest`, `GooglePlacesClientTest`, `SeedDataInitializerTest`, `TestKeyIsolationTest`, `CandidateControllerTest`, `PresetControllerTest`, `PhotoProxyControllerTest`). 모든 백엔드 테스트는 `src/test/resources/config/application.yml`로 API 키를 비운 채 실행한다
 - **Frontend**: Vitest (`swipe-store.test.ts`, `current-location.test.ts`)  
 
 **Target Platform**: 모바일 웹 브라우저 우선 (iOS Safari, Android Chrome - `100dvh` 터치 잠금 뷰포트 및 PWA 매니페스트) + Linux/Docker 서버 (Spring Boot 및 PostgreSQL)  
@@ -45,7 +45,7 @@
 | **I. Zero-Search Instant Decision** | PASS | 프론트엔드 UI 및 백엔드 DTO(`CandidateResponse`) 전체에서 리뷰 텍스트와 검색 입력 인터페이스를 배제함. |
 | **II. Pre-Filtered Fail-Safe Candidates** | PASS | `TokyoOpeningHoursEvaluator`가 `Asia/Tokyo` 현재 시각 기준으로 브레이크 타임, 영업 종료, 임시 휴무 매장을 실시간 제외하고 사진 1장 이상, 반경 이내, 품질 하한 통과 후보만 반환함. |
 | **III. One-Thumb Mobile-First Ergonomics** | PASS | Vite 경량 SPA와 `100dvh` 고정 레이아웃 하단 엄지 조작 영역 액션 바(`패스 / 되돌리기 / 선택`) 및 `motion` 제스처를 결합함. |
-| **IV. Server-Boundary Secret & Cost Protection** | PASS | `GOOGLE_PLACES_API_KEY`는 Spring Boot 환경변수에만 존재하며, PostgreSQL `synced_grid_cells`(최대 7일 TTL)와 Caffeine `photoUriCache`(24시간 TTL), SSRF 정규식 검증을 적용함. |
+| **IV. Server-Boundary Secret & Cost Protection** | PASS | `GOOGLE_PLACES_API_KEY`는 Spring Boot 환경변수에만 존재하며, PostgreSQL `synced_grid_cells`(최대 7일 TTL)와 Caffeine `photoUriCache`(24시간 TTL), SSRF 정규식 검증을 적용함. 카드가 모자랄 때만 구역을 하나씩 이어서 조회하고 수집한 구역은 다시 조회하지 않음. |
 | **V. Spec-First & Deterministic Data Contracts** | PASS | 백엔드 Record DTO와 프론트엔드 Zod 스키마가 `contracts/places-api-proxy.md` 계약을 양방향 검증함. |
 | **VI. Editorial Restraint & Anti-AI Aesthetics** | PASS | 이모지와 중간점을 스키마, 카테고리 라벨, UI 컴포넌트, 문서 전반에서 제거하고 오프화이트 배경과 잉크 블랙 타이포그래피 기반의 절제된 에디토리얼 UI로 설계함. |
 
@@ -81,9 +81,9 @@ backend/                            # Spring Boot 3.5 (Java 17+, Gradle)
     │   │   ├── config/             # AppInfrastructureConfig (Caffeine, CORS, RestClient)
     │   │   ├── domain/
     │   │   │   ├── entity/         # RestaurantEntity, SyncedGridCellEntity
-    │   │   │   ├── model/          # FoodMood, OpeningPeriod, DatedOpeningPeriod, HubPreset, CachedRestaurantRecord
+    │   │   │   ├── model/          # FoodMood, OpeningPeriod, DatedOpeningPeriod, HubPreset, CachedRestaurantRecord, CandidateSnapshot
     │   │   │   ├── repository/     # RestaurantRepository, SyncedGridCellRepository
-    │   │   │   └── service/        # TokyoOpeningHoursEvaluator, GeoCalculator, CandidateService
+    │   │   │   └── service/        # TokyoOpeningHoursEvaluator, GeoCalculator, SearchTile, SearchAreaPlanner, CandidateService
     │   │   ├── infra/
     │   │   │   ├── google/         # GooglePlacesClient, UpstreamPlacesException
     │   │   │   └── seed/           # SeedDataInitializer
@@ -97,7 +97,7 @@ backend/                            # Spring Boot 3.5 (Java 17+, Gradle)
         ├── java/com/gapbunsushi/api/
         │   ├── config/             # TestKeyIsolationTest
         │   ├── domain/model/       # FoodMoodTest
-        │   ├── domain/service/     # TokyoOpeningHoursEvaluatorTest, GeoCalculatorTest, CandidateServiceTest
+        │   ├── domain/service/     # TokyoOpeningHoursEvaluatorTest, GeoCalculatorTest, SearchAreaPlannerTest, CandidateServiceTest
         │   ├── infra/google/       # GooglePlacesClientTest
         │   ├── infra/seed/         # SeedDataInitializerTest
         │   └── web/controller/     # CandidateControllerTest, PresetControllerTest, PhotoProxyControllerTest

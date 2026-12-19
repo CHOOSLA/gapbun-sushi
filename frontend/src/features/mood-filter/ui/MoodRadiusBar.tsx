@@ -4,6 +4,7 @@ import {
   type WalkingRadiusStep,
 } from '@/entities/restaurant/model/schema';
 import { useSwipeStore } from '@/features/swipe-deck/model/useSwipeStore';
+import { useEffect, useRef } from 'react';
 
 const RADIUS_STEPS: ReadonlyArray<WalkingRadiusStep> = ['walk5', 'walk10', 'walk15'];
 
@@ -12,6 +13,12 @@ export function MoodRadiusBar() {
   const activeRadius = useSwipeStore((s) => s.context.radiusStep);
   const setMood = useSwipeStore((s) => s.setMood);
   const setRadiusStep = useSwipeStore((s) => s.setRadiusStep);
+  const activeChipRef = useRef<HTMLButtonElement | null>(null);
+
+  // 덱 소진 화면에서 카테고리를 바꾸면 고른 칩이 화면 밖에 있을 수 있다
+  useEffect(() => {
+    activeChipRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeMood]);
 
   return (
     <div className="flex shrink-0 flex-col gap-2">
@@ -19,13 +26,18 @@ export function MoodRadiusBar() {
       <div
         role="tablist"
         aria-label="음식 카테고리"
-        className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4"
+        // 스크롤바가 없어 마우스로는 오른쪽 칩에 닿을 수 없으므로 휠로 넘길 수 있게 한다
+        onWheel={(e) => {
+          e.currentTarget.scrollLeft += e.deltaY;
+        }}
+        className="no-scrollbar -mx-4 flex scroll-px-4 gap-1.5 overflow-x-auto px-4"
       >
         {FOOD_MOOD_CHIPS.map((chip) => {
           const selected = activeMood === chip.id;
           return (
             <button
               key={chip.id}
+              ref={selected ? activeChipRef : undefined}
               type="button"
               role="tab"
               aria-selected={selected}

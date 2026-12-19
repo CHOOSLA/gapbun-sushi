@@ -162,6 +162,21 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ---
 
+## Phase 9: Every Restaurant Nearby
+
+**Purpose**: Make every restaurant inside the walking radius reachable in both cities while spending upstream calls only when cards run out
+
+- [X] T053 Update `spec.md` (US1, US2, FR-002, FR-006, FR-008, FR-013, FR-014, SC-006, Assumptions), `data-model.md` Sections 1.2 to 1.5, 3, 4.1 and 5, `contracts/places-api-proxy.md` Section 1, `research.md` Sections 3 and 7, `plan.md`, and `quickstart.md` before implementation
+- [X] T054 Add the `hotpot`, `western`, `asian`, and `cafe` moods and classify by Google place type lists in `backend/src/main/java/com/gapbunsushi/api/domain/model/FoodMood.java`
+- [X] T055 Search by place type for moods without a text query, widen the `all` search to every meal type, and report truncated results in `backend/src/main/java/com/gapbunsushi/api/infra/google/GooglePlacesClient.java`
+- [X] T056 Add `SearchTile` and `SearchAreaPlanner` (`data-model.md` Section 1.5) in `backend/src/main/java/com/gapbunsushi/api/domain/service/` and the `truncated` column in `SyncedGridCellEntity.java`
+- [X] T057 Collect one more tile when `depth` asks for it, return `depth` and `remaining`, drop the 25 card limit, keep cafes out of `all`, and fall back to stored restaurants when the first lookup fails in `CandidateService.java`, `CandidateController.java`, and `CandidateResponse.java`
+- [X] T058 [P] Add seeds and mock photos for the new moods in `SeedDataInitializer.java` and `PhotoProxyController.java`
+- [X] T059 Append the next tile when 3 or fewer cards remain, wait for the user after a tile without new restaurants, keep passed restaurants out when the radius widens or the quality floor drops, and offer retry in `useSwipeStore.ts`, `EmptyDeckState.tsx`, `App.tsx`, `schema.ts`, and `candidatesApi.ts`
+- [X] T060 Cover T054-T059 with `FoodMoodTest`, `GooglePlacesClientTest`, `SearchAreaPlannerTest`, `CandidateServiceTest`, `CandidateControllerTest`, `SeedDataInitializerTest`, and `frontend/tests/swipe-store.test.ts`
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -174,3 +189,4 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 - **Phase 6 (Polish)**: Runs after US1-US3 complete.
 - **Phase 7 (Live Data Corrections)**: Runs after Phase 6; `T036` first, then `T037`-`T043`, with `T044` written alongside each fix.
 - **Phase 8 (Fukuoka Service Area)**: Runs after Phase 7; `T045` first, then `T046`-`T050` and `T052`, with `T051` written alongside.
+- **Phase 9 (Every Restaurant Nearby)**: Runs after Phase 8; `T053` first, then `T054`-`T057` in order, `T058` and `T059` once the response contract is in place, with `T060` written alongside.
