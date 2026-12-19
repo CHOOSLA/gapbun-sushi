@@ -29,7 +29,10 @@
    - 메모리 스냅샷에 대해 `TokyoOpeningHoursEvaluator`로 요청 시점 실시간 영업 중 여부와 마감 40분 전 배지를 재계산한다.
 3. **Tier 2 (PostgreSQL) 및 Tier 3 (Google Places API v1) 조회**:
    - `GOOGLE_PLACES_API_KEY`가 설정되어 있고 `synced_grid_cells`에 유효 기록이 없을 때만 외부 API를 호출해 DB에 Upsert한다.
+   - 같은 격자와 카테고리의 첫 조회가 동시에 들어오면 한 요청만 외부 API를 호출하고, 나머지는 저장이 끝나기를 기다렸다가 DB에서 읽는다.
+   - 실데이터 모드에서는 영업 정보 기한(`hours_valid_until`)이 지난 식당을 제외한다.
    - 키 미설정 로컬 환경(`dataMode=mock`)에서는 내장된 도쿄 6대 거점 시드 데이터를 기반으로 응답한다.
+4. `mood`를 지정하면 모든 카드의 `category`는 요청한 카테고리이고, `all`이면 각 식당의 대표 카테고리다.
 
 ### Response `200 OK` (`application/json`)
 

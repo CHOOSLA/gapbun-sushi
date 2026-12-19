@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class CandidateService {
 
     private static final Logger log = LoggerFactory.getLogger(CandidateService.class);
+    private static final int SYNC_LOCK_COUNT = 64;
 
     private final RestaurantRepository restaurantRepository;
     private final SyncedGridCellRepository syncedGridCellRepository;
@@ -41,6 +43,8 @@ public class CandidateService {
     private final TransactionTemplate transactionTemplate;
     private final long gridTtlDays;
     private final Clock clock;
+    private final Object[] syncLocks = Stream.generate(Object::new).limit(SYNC_LOCK_COUNT).toArray();
+    private final Object upsertLock = new Object();
 
     @Autowired
     public CandidateService(
@@ -52,7 +56,8 @@ public class CandidateService {
             RestaurantJsonCodec jsonCodec,
             Cache<String, List<CachedRestaurantRecord>> gridCandidatesCache,
             TransactionTemplate transactionTemplate,
-            @Value("${app.places.grid-ttl-days:7}") long gridTtlDays
+            @Value("${app.places.grid-ttl-days:7}") long gridTtlDays,
+            Clock clock
     ) {
         this.restaurantRepository = restaurantRepository;
         this.syncedGridCellRepository = syncedGridCellRepository;
@@ -63,7 +68,7 @@ public class CandidateService {
         this.gridCandidatesCache = gridCandidatesCache;
         this.transactionTemplate = transactionTemplate;
         this.gridTtlDays = gridTtlDays;
-        this.clock = Clock.systemUTC();
+        this.clock = clock;
     }
 
     public CandidateResponse findCandidates(
@@ -81,6 +86,10 @@ public class CandidateService {
 
         // Tier 1: Pure in-memory Caffeine lookup (0 JDBC connections, 0 SQL, 0 JSON parsing)
         List<CachedRestaurantRecord> records = gridCandidatesCache.getIfPresent(hotCacheKey);
+        if (records != null && !allUsableAt(records, now)) {
+            // 캐시에 실린 뒤 영업 정보 기한이 지났으므로 다시 읽는다
+            records = null;
+        }
         boolean cacheHit = (records != null);
 
         if (records == null) {
@@ -114,9 +123,7 @@ public class CandidateService {
                 droppedPhoto++;
                 continue;
             }
-            var opening = openingHoursEvaluator.evaluate(
-                    record.openingPeriods(), record.lastKnownOpenNow(), now
-            );
+            var opening = evaluateOpening(record, now);
             if (!opening.isOpenNow()) {
                 droppedClosed++;
                 continue;
@@ -127,7 +134,8 @@ public class CandidateService {
                     .map(ref -> "/api/v1/photos?ref=" + URLEncoder.encode(ref, StandardCharsets.UTF_8) + "&w=720")
                     .toList();
 
-            FoodMood categoryEnum = resolveCategoryEnum(record.category());
+            // 여러 카테고리에 걸친 식당은 사용자가 고른 카테고리로 표시한다
+            FoodMood categoryEnum = (mood == FoodMood.ALL) ? resolveCategoryEnum(record.category()) : mood;
             CandidateItemDto dto = new CandidateItemDto(
                     record.placeId(),
                     record.nameKo(),
@@ -188,22 +196,13 @@ public class CandidateService {
     ) {
         boolean dbHitWithoutUpstream = true;
 
-        if (googlePlacesClient.isConfigured()) {
-            boolean gridSynced = syncedGridCellRepository.findById(syncGridKey)
-                    .map(cell -> cell.isValidAt(now))
-                    .orElse(false);
-
-            if (!gridSynced) {
-                dbHitWithoutUpstream = false;
-                int syncRadius = Math.max(radiusMeters, 1200);
-                GeoCalculator.BoundingBox syncBox = geoCalculator.boundingBox(lat, lng, syncRadius);
-                var upstreamPlaces = googlePlacesClient.fetchPlaces(lat, lng, syncRadius, mood, syncBox);
-
-                transactionTemplate.executeWithoutResult(status -> {
-                    upsertPlaces(upstreamPlaces, now);
-                    markGridSynced(syncGridKey, now);
-                });
-                gridCandidatesCache.invalidateAll();
+        if (googlePlacesClient.isConfigured() && !isGridSynced(syncGridKey, now)) {
+            // 같은 격자의 첫 조회가 겹치면 하나만 Google 을 호출하고 나머지는 저장된 결과를 읽는다
+            synchronized (syncLocks[Math.floorMod(syncGridKey.hashCode(), SYNC_LOCK_COUNT)]) {
+                if (!isGridSynced(syncGridKey, now)) {
+                    dbHitWithoutUpstream = false;
+                    syncFromUpstream(lat, lng, radiusMeters, mood, syncGridKey, now);
+                }
             }
         }
 
@@ -227,36 +226,103 @@ public class CandidateService {
                         e.getShortAddress(),
                         List.copyOf(jsonCodec.readPhotoRefs(e.getPhotoRefsJson())),
                         List.copyOf(jsonCodec.readOpeningPeriods(e.getOpeningPeriodsJson())),
-                        e.getLastKnownOpenNow()
+                        e.getLastKnownOpenNow(),
+                        jsonCodec.readDatedPeriods(e.getDatedPeriodsJson()),
+                        e.getHoursValidUntil()
                 ))
+                .filter(record -> isUsableAt(record, now))
                 .toList();
+
+        log.debug("loaded grid={} radius={} rows={} droppedStale={}",
+                syncGridKey, radiusMeters, entities.size(), entities.size() - snapshots.size());
 
         return new CacheLoadResult(snapshots, dbHitWithoutUpstream);
     }
 
-    private void upsertPlaces(List<GooglePlacesClient.NormalizedUpstreamPlace> places, Instant now) {
+    private boolean isGridSynced(String syncGridKey, Instant now) {
+        return syncedGridCellRepository.findById(syncGridKey)
+                .map(cell -> cell.isValidAt(now))
+                .orElse(false);
+    }
+
+    private void syncFromUpstream(
+            double lat, double lng, int radiusMeters, FoodMood mood, String syncGridKey, Instant now
+    ) {
+        int syncRadius = Math.max(radiusMeters, 1200);
+        GeoCalculator.BoundingBox syncBox = geoCalculator.boundingBox(lat, lng, syncRadius);
+        var upstreamPlaces = googlePlacesClient.fetchPlaces(lat, lng, syncRadius, mood, syncBox, now);
+        Instant validUntil = syncValidUntil(now);
+
+        // 카테고리가 다른 검색이 같은 식당을 동시에 새로 저장하면 기본 키가 충돌하므로 저장은 하나씩 한다
+        synchronized (upsertLock) {
+            transactionTemplate.executeWithoutResult(status -> {
+                upsertPlaces(upstreamPlaces, mood, now, validUntil);
+                markGridSynced(syncGridKey, now, validUntil);
+            });
+        }
+        gridCandidatesCache.invalidateAll();
+    }
+
+    private boolean allUsableAt(List<CachedRestaurantRecord> records, Instant now) {
+        return records.stream().allMatch(record -> isUsableAt(record, now));
+    }
+
+    /** 시드 식당에는 기한이 없으므로 실데이터 모드에서만 영업 정보 기한을 따진다. */
+    private boolean isUsableAt(CachedRestaurantRecord record, Instant now) {
+        return !googlePlacesClient.isConfigured() || record.hasValidHoursAt(now);
+    }
+
+    private TokyoOpeningHoursEvaluator.OpeningEvaluation evaluateOpening(CachedRestaurantRecord record, Instant now) {
+        if (record.datedPeriods() != null && record.hasValidHoursAt(now)) {
+            return openingHoursEvaluator.evaluateDated(record.datedPeriods(), record.openingPeriods(), now);
+        }
+        return openingHoursEvaluator.evaluate(record.openingPeriods(), record.lastKnownOpenNow(), now);
+    }
+
+    /** 날짜별 영업시간이 끝나는 시각을 넘겨 재사용하지 않는다. */
+    private Instant syncValidUntil(Instant now) {
+        Instant ttlEnd = now.plus(Duration.ofDays(gridTtlDays));
+        Instant hoursEnd = openingHoursEvaluator.currentHoursValidUntil(now);
+        return ttlEnd.isBefore(hoursEnd) ? ttlEnd : hoursEnd;
+    }
+
+    private void upsertPlaces(
+            List<GooglePlacesClient.NormalizedUpstreamPlace> places,
+            FoodMood mood,
+            Instant now,
+            Instant validUntil
+    ) {
         for (var p : places) {
             String photosJson = jsonCodec.writePhotoRefs(p.photoRefs());
             String periodsJson = jsonCodec.writeOpeningPeriods(p.openingPeriods());
-            restaurantRepository.findById(p.placeId()).ifPresentOrElse(
-                    existing -> existing.updateFromUpstream(
-                            p.nameKo(), p.nameLocal(), p.category(),
-                            p.lat(), p.lng(), p.rating(), p.userRatingCount(),
-                            p.priceLabel(), p.shortAddress(), photosJson, periodsJson,
-                            p.openNowSnapshot(), now
-                    ),
-                    () -> restaurantRepository.save(new RestaurantEntity(
-                            p.placeId(), p.nameKo(), p.nameLocal(), p.category(),
-                            p.lat(), p.lng(), p.rating(), p.userRatingCount(),
-                            p.priceLabel(), p.shortAddress(), photosJson, periodsJson,
-                            p.openNowSnapshot(), now
-                    ))
-            );
+            RestaurantEntity entity = restaurantRepository.findById(p.placeId()).orElse(null);
+            if (entity == null) {
+                entity = restaurantRepository.save(new RestaurantEntity(
+                        p.placeId(), p.nameKo(), p.nameLocal() != null ? p.nameLocal() : p.nameKo(), p.category(),
+                        p.lat(), p.lng(), p.rating(), p.userRatingCount(),
+                        p.priceLabel(), p.shortAddress(), photosJson, periodsJson,
+                        p.openNowSnapshot(), now
+                ));
+            } else {
+                // 전체 검색은 장르 단서가 적으므로 카테고리 검색이 정한 값을 덮어쓰지 않는다
+                boolean keepCategory = mood == FoodMood.ALL && !entity.getMoods().isEmpty();
+                entity.updateFromUpstream(
+                        p.nameKo(),
+                        p.nameLocal() != null ? p.nameLocal() : entity.getNameLocal(),
+                        keepCategory ? entity.getCategory() : p.category(),
+                        p.lat(), p.lng(), p.rating(), p.userRatingCount(),
+                        p.priceLabel(), p.shortAddress(), photosJson, periodsJson,
+                        p.openNowSnapshot(), now
+                );
+            }
+            entity.updateCurrentHours(jsonCodec.writeDatedPeriods(p.datedPeriods()), validUntil);
+            if (mood != FoodMood.ALL) {
+                entity.addMood(mood.getId());
+            }
         }
     }
 
-    private void markGridSynced(String syncGridKey, Instant now) {
-        Instant expiresAt = now.plus(Duration.ofDays(gridTtlDays));
+    private void markGridSynced(String syncGridKey, Instant now, Instant expiresAt) {
         syncedGridCellRepository.findById(syncGridKey).ifPresentOrElse(
                 cell -> cell.refresh(now, expiresAt),
                 () -> syncedGridCellRepository.save(new SyncedGridCellEntity(syncGridKey, now, expiresAt))

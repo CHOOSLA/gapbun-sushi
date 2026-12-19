@@ -28,6 +28,8 @@ app:
     api-key: ${GOOGLE_PLACES_API_KEY:}
     base-url: https://places.googleapis.com/v1
     grid-ttl-days: 7
+    # 카테고리 검색 한 번에 이어 받을 쪽 수 (쪽당 20곳, Google 상한 3쪽). 늘리면 후보와 호출 비용이 함께 늘어난다
+    text-search-max-pages: 2
     candidate-cache-ttl-minutes: 5
     photo-cache-ttl-hours: 24
   cors:

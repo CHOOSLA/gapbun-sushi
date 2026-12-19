@@ -13,8 +13,8 @@
 |--------|-----------------|----------|-------------|
 | `place_id` (PK) | `VARCHAR(128)` | No | Google Place ID (`ChIJ...`) |
 | `name_ko` | `VARCHAR(200)` | No | 한국어 또는 표시용 상호명 |
-| `name_local` | `VARCHAR(200)` | No | 일본어 현지 원본 상호명 (확정 화면 병기용, FR-012) |
-| `category` | `VARCHAR(32)` | No | 정규화된 카테고리 (`ramen`, `sushi`, `tonkatsu`, `yakiniku`, `donburi`, `izakaya`, `other`) |
+| `name_local` | `VARCHAR(200)` | No | 일본어 현지 원본 상호명 (확정 화면 병기용, FR-012). 일본어 이름을 받지 못하면 `name_ko`와 같다 |
+| `category` | `VARCHAR(32)` | No | 대표 카테고리 (`ramen`, `sushi`, `tonkatsu`, `yakiniku`, `donburi`, `izakaya`, `other`). 대표 타입, 이름, 검색 카테고리, 보조 타입 순으로 정하며 `all` 덱의 라벨로 쓴다 |
 | `lat` | `DOUBLE PRECISION` | No | 위도 (`idx_restaurants_lat_lng` 복합 인덱스) |
 | `lng` | `DOUBLE PRECISION` | No | 경도 (`idx_restaurants_lat_lng` 복합 인덱스) |
 | `rating` | `DOUBLE PRECISION` | No | 평점 (`0.0 ~ 5.0`) |
@@ -24,6 +24,8 @@
 | `photo_refs_json` | `TEXT` | No | JSON 배열 형태의 사진 참조 목록 (최소 1개, 최대 3개 필수) |
 | `opening_periods_json` | `TEXT` | No | 주간 영업 구간 배열 JSON (`openDay`, `openHour`, `openMinute`, `closeDay`, `closeHour`, `closeMinute`) |
 | `last_known_open_now` | `BOOLEAN` | Yes | 수집 당시 실시간 `openNow` 스냅샷 (`opening_periods_json` 미제공 매장 보조용) |
+| `dated_periods_json` | `TEXT` | Yes | 수집일부터 7일간의 날짜별 영업 구간 JSON (`opensAt`, `closesAt`). 임시 휴무와 특별 영업시간이 반영된 값이다. 빈 배열은 7일 내내 휴무, `NULL`은 Google이 제공하지 않은 경우다 |
+| `hours_valid_until` | `TIMESTAMPTZ` | Yes | 영업 정보를 믿을 수 있는 기한. 실데이터 모드에서는 이 시각이 지난 식당을 후보에서 제외한다 (시드는 `NULL`) |
 | `last_synced_at` | `TIMESTAMPTZ` | No | 마지막 외부 데이터 동기화 시각 |
 
 **Indexes**:
@@ -41,7 +43,7 @@
 |--------|-----------------|----------|-------------|
 | `grid_key` (PK) | `VARCHAR(96)` | No | `{latE3}:{lngE3}:{mood}` (예: `35690:139701:ramen`) |
 | `synced_at` | `TIMESTAMPTZ` | No | 마지막 외부 수집 시각 |
-| `expires_at` | `TIMESTAMPTZ` | No | 캐시 갱신 만료 시각 (기본 7일) |
+| `expires_at` | `TIMESTAMPTZ` | No | 캐시 갱신 만료 시각. 수집일을 포함한 7일이 끝나는 도쿄 자정이며(`app.places.grid-ttl-days`가 더 짧으면 그 시각), 함께 수집한 식당의 `hours_valid_until`과 같다 |
 
 ---
 
@@ -58,6 +60,19 @@
 
 ---
 
+### 1.4 `restaurant_moods` Table (`RestaurantEntity.moods`)
+
+식당이 어떤 카테고리 검색에서 나왔는지 기록한다. 한 식당이 돈카츠와 덮밥 검색에 모두 나오면 두 행이 남고 두 카테고리 덱에 모두 표시된다(FR-008).
+
+| Column | PostgreSQL Type | Nullable | Description |
+|--------|-----------------|----------|-------------|
+| `place_id` (PK, FK) | `VARCHAR(128)` | No | `restaurants.place_id` |
+| `mood` (PK) | `VARCHAR(32)` | No | 이 식당을 돌려준 검색 카테고리 (`all` 제외) |
+
+카테고리 조회는 `restaurants.category`가 같거나 이 테이블에 기록된 식당을 모두 포함한다.
+
+---
+
 ## 2. Local Opening-Hours Evaluation Rule (`TokyoOpeningHoursEvaluator`)
 
 저장된 `opening_periods_json`의 각 `OpeningPeriod` (`openDay: 0~6 [Sun~Sat]`, `openHour`, `openMinute`, `closeDay`, `closeHour`, `closeMinute`)를 `ZonedDateTime.now(ZoneId.of("Asia/Tokyo"))`와 대조한다.
@@ -70,6 +85,15 @@
    - `closesAtLabel = "HH:mm 마감"`
 3. 브레이크 타임 구간에 해당하면 `isOpenNow = false`로 판정되어 후보 덱에서 제외된다(헌장 II).
 
+### 2.1 날짜별 영업 구간 우선 적용
+
+주간 영업 구간은 임시 휴무와 특별 영업시간을 담지 않는다. 실데이터는 Google `currentOpeningHours`(요청일 0시부터 7일치)를 `dated_periods_json`에 저장해 먼저 적용한다.
+
+1. `hours_valid_until` 이전이고 `dated_periods_json`이 있으면 날짜별 구간만으로 판별한다. 구간이 없는 날은 주간 영업일이라도 휴무다.
+2. 7일 범위 끝에서 잘린 구간은 `closesAt`이 `null`이며, 마감 시각은 주간 영업 구간에서 가져온다. 주간 마감이 오늘 안에 끝나 이 구간과 맞지 않으면 마감 시각 없이 영업 중으로만 표시한다.
+3. `businessStatus`가 `OPERATIONAL`이 아닌 식당은 영업 구간 없이 저장해 항상 제외한다.
+4. 실데이터 모드에서 `hours_valid_until`이 없거나 지난 식당은 후보에서 제외한다. 날짜별 구간을 저장하지 않던 이전 버전의 수집분은 실데이터 모드로 시작할 때 한 번 비우고 다시 수집한다.
+
 ---
 
 ## 3. Shared API DTO & Frontend Entity (`RestaurantCandidate`)
@@ -81,7 +105,7 @@ Spring Boot가 응답하고 Vite 프론트엔드가 Zod로 검증해 렌더링�
 | `id` | `string` | Yes | Google Place ID (`ChIJ...`) |
 | `name` | `string` | Yes | 표시용 상호명 (한국어 우선) |
 | `localName` | `string` | Yes | 현지 일본어 원본 상호명 |
-| `category` | `FoodMoodId` | Yes | `ramen \| sushi \| tonkatsu \| yakiniku \| donburi \| izakaya \| other` |
+| `category` | `FoodMoodId` | Yes | `ramen \| sushi \| tonkatsu \| yakiniku \| donburi \| izakaya \| other`. 카테고리를 지정한 조회는 요청한 값, `all` 조회는 식당의 대표 카테고리 |
 | `categoryLabel` | `string` | Yes | 이모지와 중간점이 없는 한국어 태그 (`라멘/면`, `스시/해산물` 등) |
 | `location` | `{ lat: number; lng: number }` | Yes | 식당 위도 및 경도 |
 | `distanceMeters` | `number` | Yes | 요청 좌표 기준 정밀 Haversine 거리 (`1 <= distanceMeters <= radius`) |
@@ -106,12 +130,14 @@ Spring Boot가 응답하고 Vite 프론트엔드가 Zod로 검증해 렌더링�
 | `FoodMoodId` | UI Chip Label | Upstream Query Strategy |
 |--------------|---------------|-------------------------|
 | `all` | `전체` | `searchNearby` (`restaurant`, `ramen_restaurant`, `sushi_restaurant`, `japanese_restaurant`, `barbecue_restaurant`, `seafood_restaurant`) |
-| `ramen` | `라멘/면` | `searchText` (`"ラーメン つけ麺 うどん そば"`, `openNow: true`) |
-| `sushi` | `스시/해산물` | `searchText` (`"寿司 海鮮丼 刺身"`, `openNow: true`) |
-| `tonkatsu` | `돈카츠/튀김` | `searchText` (`"とんかつ 天ぷら 串カツ"`, `openNow: true`) |
-| `yakiniku` | `야키니쿠/육류` | `searchText` (`"焼肉 ステーキ 鉄板焼き すき焼き"`, `openNow: true`) |
-| `donburi` | `덮밥/정식` | `searchText` (`"定食 丼 カレー 洋食"`, `openNow: true`) |
-| `izakaya` | `이자카야` | `searchText` (`"居酒屋 焼き鳥 もつ焼き"`, `openNow: true`) |
+| `ramen` | `라멘/면` | `searchText` (`"ラーメン つけ麺 うどん そば"`) |
+| `sushi` | `스시/해산물` | `searchText` (`"寿司 海鮮丼 刺身"`) |
+| `tonkatsu` | `돈카츠/튀김` | `searchText` (`"とんかつ 天ぷら 串カツ"`) |
+| `yakiniku` | `야키니쿠/육류` | `searchText` (`"焼肉 ステーキ 鉄板焼き すき焼き"`) |
+| `donburi` | `덮밥/정식` | `searchText` (`"定食 丼 カレー 洋食"`) |
+| `izakaya` | `이자카야` | `searchText` (`"居酒屋 焼き鳥 もつ焼き"`) |
+
+`searchText`는 영업 여부와 관계없이 최대 2쪽(40곳)까지 수집한다. 영업 여부는 요청 시점에 로컬에서 판별하므로 수집할 때 닫혀 있던 식당도 문을 여는 시각부터 노출된다. 모든 검색은 전체 필드를 받는 `languageCode: ko` 요청과 이름만 받는 `languageCode: ja` 요청을 동시에 보낸다.
 
 ### 4.2 `WalkingRadiusStep` (3단계)
 - `walk5`: `400m` (`도보 5분`)

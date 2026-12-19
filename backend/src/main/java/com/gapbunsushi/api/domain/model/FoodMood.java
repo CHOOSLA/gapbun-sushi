@@ -55,15 +55,12 @@ public enum FoodMood {
     }
 
     public static FoodMood classifyFromPlace(FoodMood requestedMood, String primaryType, List<String> types, String displayName) {
-        if (requestedMood != null && requestedMood != ALL && requestedMood != OTHER) {
-            return requestedMood;
-        }
         String name = displayName == null ? "" : displayName.toLowerCase();
         List<String> allTypes = types == null ? List.of() : types;
         String primary = primaryType == null ? "" : primaryType;
 
         // 보조 타입은 넉넉하게 붙어 온다 (스시로에 ramen_restaurant, 골든가이에 ramen_restaurant).
-        // 그래서 대표 타입 -> 이름 -> 보조 타입 순으로 본다.
+        // 그래서 대표 타입 -> 이름 -> 검색한 카테고리 -> 보조 타입 순으로 본다.
         FoodMood byPrimary = fromPlaceType(primary);
         if (byPrimary != null) {
             return byPrimary;
@@ -71,6 +68,9 @@ public enum FoodMood {
         FoodMood byName = fromName(name);
         if (byName != null) {
             return byName;
+        }
+        if (requestedMood != null && requestedMood != ALL && requestedMood != OTHER) {
+            return requestedMood;
         }
         for (String type : allTypes) {
             FoodMood bySecondary = fromPlaceType(type);

@@ -3,6 +3,7 @@ package com.gapbunsushi.api.config;
 import com.gapbunsushi.api.domain.model.CachedRestaurantRecord;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -16,6 +17,11 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @Configuration
 public class AppInfrastructureConfig {
+
+    @Bean
+    public Clock clock() {
+        return Clock.systemUTC();
+    }
 
     @Bean
     public Cache<String, List<CachedRestaurantRecord>> gridCandidatesCache(

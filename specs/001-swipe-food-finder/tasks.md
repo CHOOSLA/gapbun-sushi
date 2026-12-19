@@ -131,6 +131,22 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 
 ---
 
+## Phase 7: Live Data Corrections
+
+**Purpose**: Fix behaviors that break constitution II, FR-002, FR-008, and FR-012 once real Google Places data is used, and keep tests off the billed API
+
+- [X] T036 Update `spec.md`, `data-model.md`, `research.md`, `contracts/places-api-proxy.md`, and `plan.md` before implementation (temporary closures, multi-category membership, collection strategy)
+- [X] T037 Evaluate `currentOpeningHours` dated periods ahead of the weekly schedule, exclude non-`OPERATIONAL` places, and expire grid cells and restaurants together at `hours_valid_until` (`data-model.md` Section 2.1) in `TokyoOpeningHoursEvaluator.java`, `GooglePlacesClient.java`, and `CandidateService.java`
+- [X] T038 Collect mood searches regardless of open status with up to 2 pages via `nextPageToken` in `backend/src/main/java/com/gapbunsushi/api/infra/google/GooglePlacesClient.java`
+- [X] T039 Record every mood search that returned a restaurant in `restaurant_moods` (`data-model.md` Section 1.4) so it stays in each matching deck, in `RestaurantEntity.java`, `RestaurantRepository.java`, `FoodMood.java`, and `CandidateService.java`
+- [X] T040 Fetch Japanese display names with a parallel name-only `languageCode: ja` search for `RestaurantCandidate.localName` in `GooglePlacesClient.java`
+- [X] T041 Remove restaurants collected without dated periods once at live startup so they are collected again, in `backend/src/main/java/com/gapbunsushi/api/infra/seed/TokyoSeedDataInitializer.java`
+- [X] T042 Blank `app.places.api-key` for every backend test in `backend/src/test/resources/config/application.yml`
+- [X] T043 Serialize simultaneous first lookups of the same grid cell and concurrent upserts in `CandidateService.java` so that they neither fail with a primary key conflict nor repeat upstream calls
+- [X] T044 Cover T037-T043 with `TokyoOpeningHoursEvaluatorTest`, `GooglePlacesClientTest`, `FoodMoodTest`, `CandidateServiceTest`, `TokyoSeedDataInitializerTest`, and `TestKeyIsolationTest` in `backend/src/test/java/com/gapbunsushi/api/`
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -141,3 +157,4 @@ description: "Task list for 갑분스시 - 도쿄 내 위치 기반 즉결 스�
 - **Phase 4 (US2 - P2 Undo & Filters)**: Depends on Phase 2 and extends `useSwipeStore` and `App.tsx` from US1 (`T024`, `T026`, `T027` can run in parallel).
 - **Phase 5 (US3 - P3 Tokyo Hub Presets)**: `T029` and `T030` can run in parallel right after Phase 2; `T031`-`T032` integrate into `App.tsx`.
 - **Phase 6 (Polish)**: Runs after US1-US3 complete.
+- **Phase 7 (Live Data Corrections)**: Runs after Phase 6; `T036` first, then `T037`-`T043`, with `T044` written alongside each fix.

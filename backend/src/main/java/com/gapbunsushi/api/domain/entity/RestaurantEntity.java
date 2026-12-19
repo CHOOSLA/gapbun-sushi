@@ -1,11 +1,17 @@
 package com.gapbunsushi.api.domain.entity;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 @Entity
 @Table(
@@ -57,8 +63,22 @@ public class RestaurantEntity {
     @Column(name = "last_known_open_now")
     private Boolean lastKnownOpenNow;
 
+    // 수집일부터 7일간의 날짜별 영업 구간. 빈 배열은 7일 내내 휴무, null 은 Google 이 제공하지 않은 경우다.
+    @Column(name = "dated_periods_json", columnDefinition = "TEXT")
+    private String datedPeriodsJson;
+
+    // 영업 정보를 믿을 수 있는 기한. 시드 식당은 null 이다.
+    @Column(name = "hours_valid_until")
+    private Instant hoursValidUntil;
+
     @Column(name = "last_synced_at", nullable = false)
     private Instant lastSyncedAt;
+
+    // 이 식당을 돌려준 카테고리 검색 목록 (all 제외). 여러 카테고리 덱에 함께 나오게 한다.
+    @ElementCollection
+    @CollectionTable(name = "restaurant_moods", joinColumns = @JoinColumn(name = "place_id"))
+    @Column(name = "mood", nullable = false, length = 32)
+    private Set<String> moods = new HashSet<>();
 
     protected RestaurantEntity() {
     }
@@ -147,8 +167,29 @@ public class RestaurantEntity {
         return lastKnownOpenNow;
     }
 
+    public String getDatedPeriodsJson() {
+        return datedPeriodsJson;
+    }
+
+    public Instant getHoursValidUntil() {
+        return hoursValidUntil;
+    }
+
     public Instant getLastSyncedAt() {
         return lastSyncedAt;
+    }
+
+    public Set<String> getMoods() {
+        return Collections.unmodifiableSet(moods);
+    }
+
+    public void addMood(String mood) {
+        moods.add(mood);
+    }
+
+    public void updateCurrentHours(String datedPeriodsJson, Instant hoursValidUntil) {
+        this.datedPeriodsJson = datedPeriodsJson;
+        this.hoursValidUntil = hoursValidUntil;
     }
 
     public void updateFromUpstream(

@@ -24,7 +24,7 @@ public interface RestaurantRepository extends JpaRepository<RestaurantEntity, St
             SELECT r FROM RestaurantEntity r
             WHERE r.lat BETWEEN :minLat AND :maxLat
               AND r.lng BETWEEN :minLng AND :maxLng
-              AND r.category = :category
+              AND (r.category = :category OR :category MEMBER OF r.moods)
             """)
     List<RestaurantEntity> findWithinBoundingBoxAndCategory(
             @Param("minLat") double minLat,
@@ -35,4 +35,6 @@ public interface RestaurantRepository extends JpaRepository<RestaurantEntity, St
     );
 
     long deleteByPlaceIdStartingWith(String prefix);
+
+    long deleteByHoursValidUntilIsNull();
 }

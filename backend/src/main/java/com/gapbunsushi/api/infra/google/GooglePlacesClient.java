@@ -1,13 +1,25 @@
 package com.gapbunsushi.api.infra.google;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.gapbunsushi.api.domain.model.DatedOpeningPeriod;
 import com.gapbunsushi.api.domain.model.FoodMood;
 import com.gapbunsushi.api.domain.model.OpeningPeriod;
 import com.gapbunsushi.api.domain.service.GeoCalculator;
+import com.gapbunsushi.api.domain.service.TokyoOpeningHoursEvaluator;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.BiFunction;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -17,9 +29,12 @@ import org.springframework.web.client.RestClientException;
 @Component
 public class GooglePlacesClient {
 
+    private static final Logger log = LoggerFactory.getLogger(GooglePlacesClient.class);
+
     private static final String PLACES_FIELD_MASK = String.join(",",
             "places.id",
             "places.displayName",
+            "places.businessStatus",
             "places.primaryType",
             "places.types",
             "places.location",
@@ -32,6 +47,9 @@ public class GooglePlacesClient {
             "places.shortFormattedAddress",
             "places.formattedAddress"
     );
+    private static final String NAMES_FIELD_MASK = "places.id,places.displayName";
+
+    private static final RawOpeningHours CLOSED_HOURS = new RawOpeningHours(false, null, List.of());
 
     // includedTypes 는 보조 타입까지 맞춰 보므로, 식당가를 품은 호텔, 백화점, 관광지가 결과 20칸을 차지한다.
     // 요청 단계에서 대표 타입으로 한 번 빼고, 응답 단계에서 대표 타입이 식당인지 다시 본다.
@@ -46,19 +64,29 @@ public class GooglePlacesClient {
 
     private final RestClient restClient;
     private final String apiKey;
+    private final int textSearchMaxPages;
+    private final Executor executor;
 
     public GooglePlacesClient(
             RestClient googlePlacesRestClient,
-            @Value("${app.places.api-key:}") String apiKey
+            @Value("${app.places.api-key:}") String apiKey,
+            @Value("${app.places.text-search-max-pages:2}") int textSearchMaxPages,
+            @Qualifier("applicationTaskExecutor") Executor executor
     ) {
         this.restClient = googlePlacesRestClient;
         this.apiKey = apiKey;
+        this.textSearchMaxPages = Math.max(1, textSearchMaxPages);
+        this.executor = executor;
     }
 
     public boolean isConfigured() {
         return apiKey != null && !apiKey.isBlank();
     }
 
+    /**
+     * nameLocal 이 null 이면 일본어 이름을 받지 못한 식당이다.
+     * datedPeriods 가 null 이면 Google 이 날짜별 영업시간을 제공하지 않은 식당이다.
+     */
     public record NormalizedUpstreamPlace(
             String placeId,
             String nameKo,
@@ -72,7 +100,8 @@ public class GooglePlacesClient {
             String shortAddress,
             List<String> photoRefs,
             List<OpeningPeriod> openingPeriods,
-            Boolean openNowSnapshot
+            Boolean openNowSnapshot,
+            List<DatedOpeningPeriod> datedPeriods
     ) {
     }
 
@@ -81,29 +110,36 @@ public class GooglePlacesClient {
             double centerLng,
             int radiusMeters,
             FoodMood mood,
-            GeoCalculator.BoundingBox boundingBox
+            GeoCalculator.BoundingBox boundingBox,
+            Instant now
     ) {
         if (!isConfigured()) {
             return List.of();
         }
+        BiFunction<String, String, List<RawPlace>> search = (mood == FoodMood.ALL)
+                ? (language, fields) -> searchNearby(centerLat, centerLng, radiusMeters, mood, language, fields)
+                : (language, fields) -> searchText(mood, boundingBox, language, fields);
+
+        // Place 리소스에는 현지어 상호명 필드가 없어 같은 검색을 일본어로 한 번 더 보낸다
+        CompletableFuture<Map<String, String>> japaneseNames =
+                CompletableFuture.supplyAsync(() -> fetchJapaneseNames(search), executor);
+        List<RawPlace> rawPlaces;
         try {
-            PlacesSearchResponse raw = (mood == FoodMood.ALL)
-                    ? callSearchNearby(centerLat, centerLng, radiusMeters, mood)
-                    : callSearchText(mood, boundingBox);
-            if (raw == null || raw.places() == null) {
-                return List.of();
-            }
-            List<NormalizedUpstreamPlace> result = new ArrayList<>();
-            for (RawPlace place : raw.places()) {
-                NormalizedUpstreamPlace mapped = mapPlace(place, mood);
-                if (mapped != null) {
-                    result.add(mapped);
-                }
-            }
-            return result;
+            rawPlaces = search.apply("ko", PLACES_FIELD_MASK);
         } catch (RestClientException ex) {
             throw new UpstreamPlacesException("주변 식당 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", ex);
         }
+
+        Map<String, String> localNames = japaneseNames.join();
+        LocalDate today = LocalDate.ofInstant(now, TokyoOpeningHoursEvaluator.TOKYO_ZONE);
+        List<NormalizedUpstreamPlace> result = new ArrayList<>();
+        for (RawPlace place : rawPlaces) {
+            NormalizedUpstreamPlace mapped = mapPlace(place, mood, localNames, today);
+            if (mapped != null) {
+                result.add(mapped);
+            }
+        }
+        return result;
     }
 
     public String resolvePhotoUri(String photoRef, int maxWidthPx) {
@@ -132,12 +168,30 @@ public class GooglePlacesClient {
         }
     }
 
-    private PlacesSearchResponse callSearchNearby(double lat, double lng, int radiusMeters, FoodMood mood) {
-        Map<String, Object> body = Map.of(
+    /** 이름은 부가 정보이므로 실패해도 식당 목록은 그대로 돌려준다. */
+    private Map<String, String> fetchJapaneseNames(BiFunction<String, String, List<RawPlace>> search) {
+        Map<String, String> names = new HashMap<>();
+        try {
+            for (RawPlace place : search.apply("ja", NAMES_FIELD_MASK)) {
+                String name = place.displayName() != null ? place.displayName().text() : null;
+                if (place.id() != null && name != null && !name.isBlank()) {
+                    names.put(place.id(), name);
+                }
+            }
+        } catch (RestClientException ex) {
+            log.warn("일본어 상호명 수집 실패: {}", ex.getMessage());
+        }
+        return names;
+    }
+
+    private List<RawPlace> searchNearby(
+            double lat, double lng, int radiusMeters, FoodMood mood, String languageCode, String fieldMask
+    ) {
+        PlacesSearchResponse response = postSearch("/places:searchNearby", fieldMask, Map.of(
                 "includedTypes", mood.getIncludedTypes(),
                 "excludedPrimaryTypes", EXCLUDED_PRIMARY_TYPES,
                 "maxResultCount", 20,
-                "languageCode", "ko",
+                "languageCode", languageCode,
                 "regionCode", "JP",
                 "locationRestriction", Map.of(
                         "circle", Map.of(
@@ -145,23 +199,21 @@ public class GooglePlacesClient {
                                 "radius", (double) radiusMeters
                         )
                 )
-        );
-        return restClient.post()
-                .uri("/places:searchNearby")
-                .contentType(MediaType.APPLICATION_JSON)
-                .header("X-Goog-Api-Key", apiKey)
-                .header("X-Goog-FieldMask", PLACES_FIELD_MASK)
-                .body(body)
-                .retrieve()
-                .body(PlacesSearchResponse.class);
+        ));
+        return placesOf(response);
     }
 
-    private PlacesSearchResponse callSearchText(FoodMood mood, GeoCalculator.BoundingBox box) {
-        Map<String, Object> body = Map.of(
+    /**
+     * 결과를 며칠 동안 재사용하므로 openNow 조건을 걸지 않는다.
+     * 걸면 수집할 때 닫혀 있던 식당이 문을 연 뒤에도 나오지 않는다.
+     */
+    private List<RawPlace> searchText(
+            FoodMood mood, GeoCalculator.BoundingBox box, String languageCode, String fieldMask
+    ) {
+        Map<String, Object> body = new HashMap<>(Map.of(
                 "textQuery", mood.getTextQueryJa(),
-                "openNow", true,
                 "pageSize", 20,
-                "languageCode", "ko",
+                "languageCode", languageCode,
                 "regionCode", "JP",
                 "locationRestriction", Map.of(
                         "rectangle", Map.of(
@@ -169,18 +221,46 @@ public class GooglePlacesClient {
                                 "high", Map.of("latitude", box.maxLat(), "longitude", box.maxLng())
                         )
                 )
-        );
+        ));
+        List<RawPlace> places = new ArrayList<>();
+        for (int page = 1; page <= textSearchMaxPages; page++) {
+            PlacesSearchResponse response;
+            try {
+                response = postSearch("/places:searchText", fieldMask + ",nextPageToken", body);
+            } catch (RestClientException ex) {
+                if (page == 1) {
+                    throw ex;
+                }
+                log.warn("{} 검색 {}쪽 수집 실패, 앞 쪽 결과만 사용: {}", mood.getId(), page, ex.getMessage());
+                break;
+            }
+            places.addAll(placesOf(response));
+            if (response == null || response.nextPageToken() == null || response.nextPageToken().isBlank()) {
+                break;
+            }
+            body.put("pageToken", response.nextPageToken());
+        }
+        return places;
+    }
+
+    private PlacesSearchResponse postSearch(String path, String fieldMask, Map<String, Object> body) {
         return restClient.post()
-                .uri("/places:searchText")
+                .uri(path)
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("X-Goog-Api-Key", apiKey)
-                .header("X-Goog-FieldMask", PLACES_FIELD_MASK)
+                .header("X-Goog-FieldMask", fieldMask)
                 .body(body)
                 .retrieve()
                 .body(PlacesSearchResponse.class);
     }
 
-    private NormalizedUpstreamPlace mapPlace(RawPlace p, FoodMood requestedMood) {
+    private static List<RawPlace> placesOf(PlacesSearchResponse response) {
+        return response != null && response.places() != null ? response.places() : List.of();
+    }
+
+    private NormalizedUpstreamPlace mapPlace(
+            RawPlace p, FoodMood requestedMood, Map<String, String> localNames, LocalDate today
+    ) {
         if (p == null || p.id() == null || p.location() == null) {
             return null;
         }
@@ -208,13 +288,15 @@ public class GooglePlacesClient {
                 ? p.shortFormattedAddress()
                 : (p.formattedAddress() != null ? p.formattedAddress() : "Tokyo");
 
-        List<OpeningPeriod> periods = extractPeriods(p.regularOpeningHours(), p.currentOpeningHours());
-        Boolean openNow = p.currentOpeningHours() != null ? p.currentOpeningHours().openNow() : null;
+        // 휴업이나 폐업이면 영업 구간 없이 저장해 이전에 수집한 영업시간까지 덮어쓴다
+        boolean operating = p.businessStatus() == null || "OPERATIONAL".equals(p.businessStatus());
+        RawOpeningHours regular = operating ? p.regularOpeningHours() : CLOSED_HOURS;
+        RawOpeningHours current = operating ? p.currentOpeningHours() : CLOSED_HOURS;
 
         return new NormalizedUpstreamPlace(
                 p.id(),
                 displayText,
-                displayText,
+                localNames.get(p.id()),
                 classified.getId(),
                 p.location().latitude(),
                 p.location().longitude(),
@@ -223,8 +305,9 @@ public class GooglePlacesClient {
                 mapPriceLevel(p.priceLevel()),
                 address,
                 photoRefs,
-                periods,
-                openNow
+                extractWeeklyPeriods(regular),
+                current != null ? current.openNow() : null,
+                extractDatedPeriods(current, today)
         );
     }
 
@@ -236,15 +319,12 @@ public class GooglePlacesClient {
         return primaryType.endsWith("_restaurant") || FOOD_PRIMARY_TYPES.contains(primaryType);
     }
 
-    private List<OpeningPeriod> extractPeriods(RawOpeningHours regular, RawOpeningHours current) {
-        RawOpeningHours source = (regular != null && regular.periods() != null && !regular.periods().isEmpty())
-                ? regular
-                : current;
-        if (source == null || source.periods() == null) {
+    private static List<OpeningPeriod> extractWeeklyPeriods(RawOpeningHours regular) {
+        if (regular == null || regular.periods() == null) {
             return List.of();
         }
         List<OpeningPeriod> periods = new ArrayList<>();
-        for (RawPeriod rp : source.periods()) {
+        for (RawPeriod rp : regular.periods()) {
             if (rp == null || rp.open() == null || rp.open().day() == null) {
                 continue;
             }
@@ -263,6 +343,47 @@ public class GooglePlacesClient {
         return periods;
     }
 
+    /**
+     * currentOpeningHours 는 요청일 0시부터 7일치라 요일마다 날짜가 하나로 정해진다.
+     * 구간이 비어 있으면 7일 내내 휴무라는 뜻이다.
+     */
+    private static List<DatedOpeningPeriod> extractDatedPeriods(RawOpeningHours current, LocalDate today) {
+        if (current == null) {
+            return null;
+        }
+        if (current.periods() == null || current.periods().isEmpty()) {
+            // 영업 중이라면서 구간이 없으면 앞뒤가 맞지 않으므로 주간 영업시간에 맡긴다
+            return Boolean.TRUE.equals(current.openNow()) ? null : List.of();
+        }
+        List<DatedOpeningPeriod> periods = new ArrayList<>();
+        for (RawPeriod rp : current.periods()) {
+            if (rp == null || rp.open() == null || rp.open().day() == null) {
+                continue;
+            }
+            RawPoint close = rp.close();
+            if (close == null || close.day() == null) {
+                // 닫는 시각이 없는 유일한 구간은 24시간 영업이며, 이때 여는 시각은 요일과 무관하게 일요일 0시로 온다
+                boolean alwaysOpen = current.periods().size() == 1;
+                periods.add(new DatedOpeningPeriod(alwaysOpen ? today.atStartOfDay() : toDateTime(rp.open(), today), null));
+                continue;
+            }
+            LocalDateTime opensAt = toDateTime(rp.open(), today);
+            LocalDateTime closesAt = toDateTime(close, today);
+            // truncated 는 실제 마감이 7일 범위 밖이라 범위 끝에서 잘렸다는 표시다
+            boolean closesPastWindow = Boolean.TRUE.equals(close.truncated()) || !closesAt.isAfter(opensAt);
+            periods.add(new DatedOpeningPeriod(opensAt, closesPastWindow ? null : closesAt));
+        }
+        return periods;
+    }
+
+    private static LocalDateTime toDateTime(RawPoint point, LocalDate today) {
+        int googleToday = today.getDayOfWeek().getValue() % 7;
+        return today.plusDays(Math.floorMod(point.day() - googleToday, 7)).atTime(
+                point.hour() != null ? point.hour() : 0,
+                point.minute() != null ? point.minute() : 0
+        );
+    }
+
     private String mapPriceLevel(String priceLevel) {
         if (priceLevel == null) {
             return null;
@@ -277,12 +398,13 @@ public class GooglePlacesClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record PlacesSearchResponse(List<RawPlace> places) {}
+    public record PlacesSearchResponse(List<RawPlace> places, String nextPageToken) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record RawPlace(
             String id,
             RawLocalizedText displayName,
+            String businessStatus,
             String primaryType,
             List<String> types,
             RawLatLng location,
@@ -309,7 +431,7 @@ public class GooglePlacesClient {
     public record RawPeriod(RawPoint open, RawPoint close) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record RawPoint(Integer day, Integer hour, Integer minute) {}
+    public record RawPoint(Integer day, Integer hour, Integer minute, Boolean truncated) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record RawPhoto(String name) {}

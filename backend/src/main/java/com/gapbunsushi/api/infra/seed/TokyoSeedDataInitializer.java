@@ -3,6 +3,7 @@ package com.gapbunsushi.api.infra.seed;
 import com.gapbunsushi.api.domain.entity.RestaurantEntity;
 import com.gapbunsushi.api.domain.model.OpeningPeriod;
 import com.gapbunsushi.api.domain.repository.RestaurantRepository;
+import com.gapbunsushi.api.domain.repository.SyncedGridCellRepository;
 import com.gapbunsushi.api.domain.service.RestaurantJsonCodec;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -19,15 +20,18 @@ public class TokyoSeedDataInitializer implements ApplicationRunner {
     public static final String SEED_PLACE_ID_PREFIX = "ChIJ_seed_";
 
     private final RestaurantRepository restaurantRepository;
+    private final SyncedGridCellRepository syncedGridCellRepository;
     private final RestaurantJsonCodec jsonCodec;
     private final String googlePlacesApiKey;
 
     public TokyoSeedDataInitializer(
             RestaurantRepository restaurantRepository,
+            SyncedGridCellRepository syncedGridCellRepository,
             RestaurantJsonCodec jsonCodec,
             @Value("${app.places.api-key:}") String googlePlacesApiKey
     ) {
         this.restaurantRepository = restaurantRepository;
+        this.syncedGridCellRepository = syncedGridCellRepository;
         this.jsonCodec = jsonCodec;
         this.googlePlacesApiKey = googlePlacesApiKey;
     }
@@ -42,6 +46,12 @@ public class TokyoSeedDataInitializer implements ApplicationRunner {
         if (isLiveApiKeyConfigured()) {
             // 키 없이 띄웠던 DB 에 남은 시드(24시간 영업 가짜)가 실데이터 사이에 섞이지 않게 걷어낸다
             restaurantRepository.deleteByPlaceIdStartingWith(SEED_PLACE_ID_PREFIX);
+            // 날짜별 영업시간이 없던 버전의 수집분은 임시 휴무를 알 수 없다.
+            // 수집 기록까지 비워야 만료를 기다리지 않고 다음 조회에서 다시 받아 온다.
+            long outdated = restaurantRepository.deleteByHoursValidUntilIsNull();
+            if (outdated > 0 || restaurantRepository.count() == 0) {
+                syncedGridCellRepository.deleteAllInBatch();
+            }
             return;
         }
         if (restaurantRepository.count() == 0) {

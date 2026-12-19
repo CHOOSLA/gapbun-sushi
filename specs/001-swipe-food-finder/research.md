@@ -36,7 +36,13 @@
 - **Rationale**:
   - `places:searchNearby`는 원형 반경 내 식당 전반을 조회하는 데 적합하고, `places:searchText`는 Table A 기본 타입에 없는 일본 세부 외식 장르(`とんかつ`, `定食 丼`, `居酒屋 焼き鳥`)를 사각 바운딩 박스(`locationRestriction.rectangle`) 안에서 수집하는 데 적합하다.
   - 수집 시 `X-Goog-FieldMask`에 `places.regularOpeningHours`와 `places.currentOpeningHours`를 함께 포함하여 이후 캐시 및 DB 히트 시 로컬 영업시간 엔진이 동작하도록 한다.
-  - `GOOGLE_PLACES_API_KEY`가 설정되지 않은 로컬 개발 환경에서는 도쿄 6대 거점 시드 데이터를 자동 적재하여 과금 없이 동일한 API 계약을 검증한다.
+  - `regularOpeningHours`는 특별 영업시간을 담지 않는다고 공식 문서에 명시되어 있어 임시 휴무를 알 수 없다. 요청일 0시부터 7일치 실제 영업시간인 `currentOpeningHours`를 먼저 적용하고, 그 7일이 끝나는 시각에 맞춰 수집 기록도 만료시킨다. `businessStatus`로 휴업과 폐업도 제외한다.
+  - `searchText`에 `openNow: true`를 넣지 않는다. 수집 결과를 최대 7일간 재사용하므로, 넣으면 수집할 때 닫혀 있던 식당이 그 기간 내내 빠진다. 대신 `nextPageToken`으로 2쪽까지 수집해 영업 중 후보 수를 유지한다(쪽수는 `app.places.text-search-max-pages`로 조정하며 API 상한은 3쪽 60곳이다).
+  - Place 리소스에는 현지어 상호명을 따로 주는 필드가 없다. 같은 검색을 `languageCode: ja`로 한 번 더 보내되 `id`와 `displayName`만 요청하고, 한국어 검색과 동시에 실행해 응답 지연을 늘리지 않는다. 이 검색이 실패해도 식당 목록은 한국어 이름으로 응답한다.
+  - `GOOGLE_PLACES_API_KEY`가 설정되지 않은 로컬 개발 환경에서는 도쿄 6대 거점 시드 데이터를 자동 적재하여 과금 없이 동일한 API 계약을 검증한다. 백엔드 테스트는 키가 설정된 환경에서도 항상 이 시드 모드로 실행한다.
+- **Alternatives considered**:
+  - *`openNow: true`를 유지하고 수집 기록을 시간대별로 분리*: 시간대마다 다시 수집해야 하고, 같은 시간대 안에서 늦게 문을 여는 식당은 여전히 빠져 기각.
+  - *확정한 식당만 Place Details로 일본어 이름 조회*: 호출 수는 더 적지만 확정 화면에서 로밍 왕복이 한 번 더 생기고 실패 처리가 화면까지 번져 기각.
 
 ---
 
